@@ -39,6 +39,18 @@ const EMAIL_TO = process.env.EMAIL_TO || "";
 const EMAIL_FROM = process.env.EMAIL_FROM || "JOHAN Barbier <onboarding@resend.dev>";
 const PORT = process.env.PORT || process.argv[2] || 3000;
 
+/* ---------- PayPal (acompte pour bloquer le RDV) ----------
+   Le CLIENT_ID est public (envoyé au navigateur via /api/config) ;
+   le SECRET, lui, ne quitte jamais le serveur. Aucune dépendance npm :
+   on appelle l'API REST PayPal v2 directement en fetch natif. */
+const PP_CID = process.env.PAYPAL_CLIENT_ID || "";
+const PP_SECRET = process.env.PAYPAL_SECRET || process.env.PAYPAL_CLIENT_SECRET || "";
+const PP_LIVE = (process.env.PAYPAL_ENV || "sandbox").toLowerCase() === "live";
+const PP_BASE = PP_LIVE ? "https://api-m.paypal.com" : "https://api-m.sandbox.paypal.com";
+const PP_READY = !!(PP_CID && PP_SECRET);
+// token d'accès PayPal mis en cache (validité ~32400s)
+let ppToken = null, ppTokenExp = 0;
+
 /* ---------- prestations ---------- */
 const SERVICES = {
   "coupe": { label: "Coupe", price: 15, minutes: 45 },
@@ -47,14 +59,17 @@ const SERVICES = {
 
 /* ---------- réglages (modifiables par l'admin) ----------
    Planning par jour : schedule[0..6] (0=dimanche ... 6=samedi),
-   chaque jour = { open, openTime, closeTime }. */
-const newDay = (open = true, openTime = "11:00", closeTime = "21:00") => ({ open, openTime, closeTime });
+   chaque jour = { open, ranges: [ {start:"10:00", end:"12:00"}, {start:"14:00", end:"19:00"} ] }
+   (plusieurs plages pour gérer les pauses ; 1 plage = cas particulier). */
+const newDay = (open = true, ranges = [{ start: "11:00", end: "21:00" }]) => ({ open, ranges });
 const DEFAULT_SETTINGS = {
   step: 30,
   schedule: { 0: newDay(), 1: newDay(), 2: newDay(), 3: newDay(), 4: newDay(), 5: newDay(), 6: newDay() },
   closedDates: [],   // jours de congé ponctuels : ["2026-07-14", ...]
   blockedSlots: {},  // créneaux bloqués : { "2026-06-20": ["14:00"] }
   notifyEmail: "",   // adresse e-mail de réception (via .env de préférence)
+  // Acompte PayPal pour bloquer le RDV. required: false → flux gratuit (comportement historique).
+  deposit: { required: false, percent: 50 },
 };
 
 /* ---------- utils ---------- */
@@ -69,11 +84,15 @@ const fmtDateFR = (ymd) =>
 const dowOf = (date) => new Date(date + "T00:00:00").getDay();
 function genSlotsForDow(dow) {
   const dc = settings.schedule[dow];
-  if (!dc || !dc.open) return [];
-  const out = [];
-  const open = hhmmToMin(dc.openTime), close = hhmmToMin(dc.closeTime);
-  for (let m = open; m <= close; m += settings.step) out.push(minToHHMM(m)); // dernier créneau = heure de fermeture
-  return out;
+  if (!dc || !dc.open || !Array.isArray(dc.ranges)) return [];
+  const out = new Set();
+  for (const r of dc.ranges) {
+    if (!r || !r.start || !r.end) continue;
+    const start = hhmmToMin(r.start), end = hhmmToMin(r.end);
+    for (let m = start; m <= end; m += settings.step) out.add(minToHHMM(m)); // dernier créneau = heure de fermeture
+  }
+  // Tri chronologique des créneaux (Set ne garantit pas l'ordre).
+  return [...out].sort((a, b) => a.localeCompare(b));
 }
 
 /* ---------- stockage : Supabase (persistant) ou fichiers JSON (repli local) ---------- */
@@ -98,6 +117,7 @@ function sb(path, opts = {}) {
 const rowToBooking = (r) => ({
   id: r.id, service: r.service, serviceLabel: r.service_label, price: r.price,
   date: r.date, dateLabel: r.date_label, time: r.time, name: r.name, phone: r.phone, createdAt: r.created_at,
+  depositPaid: !!r.deposit_paid, depositAmount: r.deposit_amount ?? null, paypalOrder: r.paypal_order ?? null,
 });
 
 // --- réservations ---
@@ -115,6 +135,7 @@ async function addBooking(b) {
     const row = {
       id: b.id, service: b.service, service_label: b.serviceLabel, price: b.price,
       date: b.date, date_label: b.dateLabel, time: b.time, name: b.name, phone: b.phone, created_at: b.createdAt,
+      deposit_paid: !!b.depositPaid, deposit_amount: b.depositAmount ?? null, paypal_order: b.paypalOrder ?? null,
     };
     const res = await sb("bookings", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(row) });
     if (res.status === 409) return { conflict: true };
@@ -162,6 +183,50 @@ async function persistSettings(s) {
   saveJSON(SET_FILE, s);
 }
 
+// Normalise une plage unique vers {start, end}. Accepte l'ancien format
+// {openTime, closeTime} et le nouveau {start, end}.
+const normRange = (r) => {
+  if (!r) return null;
+  const start = r.start || r.openTime;
+  const end = r.end || r.closeTime;
+  if (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)) return null;
+  return { start, end };
+};
+
+// Migre/normalise un jour : ancien format {open,openTime,closeTime} → {open, ranges:[...]}
+function normalizeDay(src) {
+  if (!src) return newDay();
+  const open = !!src.open;
+  let ranges = [];
+  if (Array.isArray(src.ranges)) {
+    ranges = src.ranges.map(normRange).filter(Boolean);
+  } else if (src.openTime || src.closeTime) {
+    const r = normRange({ start: src.openTime, end: src.closeTime });
+    if (r) ranges.push(r);
+  } else if (open) {
+    ranges.push({ start: "11:00", end: "21:00" });
+  }
+  if (!open) ranges = [];
+  // Tri + suppression des chevauchements/ordres incohérents.
+  ranges = cleanRanges(ranges);
+  return { open, ranges };
+}
+
+// Trie les plages par début, supprime celles invalides (end<=start) et les chevauchements.
+function cleanRanges(ranges) {
+  const valid = ranges
+    .filter((r) => r && /^\d{2}:\d{2}$/.test(r.start) && /^\d{2}:\d{2}$/.test(r.end) && hhmmToMin(r.end) > hhmmToMin(r.start))
+    .map((r) => ({ start: r.start, end: r.end }));
+  valid.sort((a, b) => hhmmToMin(a.start) - hhmmToMin(b.start));
+  // Supprime les chevauchements (garde la première plage, ignore celles qui commencent avant la fin de la précédente).
+  const out = [];
+  for (const r of valid) {
+    if (out.length && hhmmToMin(r.start) <= hhmmToMin(out[out.length - 1].end)) continue;
+    out.push(r);
+  }
+  return out;
+}
+
 // Normalise les réglages chargés (et migre l'ancien format global → planning par jour)
 function normalizeSettings(loaded) {
   loaded = loaded || {};
@@ -171,23 +236,51 @@ function normalizeSettings(loaded) {
     blockedSlots: loaded.blockedSlots && typeof loaded.blockedSlots === "object" ? loaded.blockedSlots : {},
     notifyEmail: typeof loaded.notifyEmail === "string" ? loaded.notifyEmail : "",
     schedule: {},
+    deposit: normalizeDeposit(loaded.deposit),
   };
   for (let d = 0; d < 7; d++) {
     const src = loaded.schedule && (loaded.schedule[d] || loaded.schedule[String(d)]);
     if (src) {
-      s.schedule[d] = newDay(!!src.open, src.openTime || "11:00", src.closeTime || "21:00");
+      s.schedule[d] = normalizeDay(src);
     } else if (loaded.openTime || loaded.closeTime || loaded.openDays) {
+      // Très ancien format global {openTime, closeTime, openDays}
       const od = Array.isArray(loaded.openDays) ? loaded.openDays : [0, 1, 2, 3, 4, 5, 6];
-      s.schedule[d] = newDay(od.includes(d), loaded.openTime || "11:00", loaded.closeTime || "21:00");
+      const open = od.includes(d);
+      s.schedule[d] = open
+        ? { open: true, ranges: [{ start: loaded.openTime || "11:00", end: loaded.closeTime || "21:00" }] }
+        : { open: false, ranges: [] };
     } else {
       s.schedule[d] = newDay();
     }
   }
   return s;
 }
+
+// Normalise le réglage d'acompte. required + percent (par défaut moitié).
+function normalizeDeposit(d) {
+  const out = { required: false, percent: 50 };
+  if (d && typeof d === "object") {
+    out.required = !!d.required;
+    const p = Number(d.percent);
+    out.percent = [25, 50, 75, 100].includes(p) ? p : 50;
+  }
+  // L'acompte ne peut être exigé que si PayPal est configuré.
+  if (!PP_READY) out.required = false;
+  return out;
+}
+
+// Montant de l'acompte (en euros) pour une prestation donnée.
+const depositFor = (price) => Math.ceil((price * settings.deposit.percent) / 100);
 let settings = normalizeSettings({}); // défauts ; rechargé depuis la base au démarrage
 
 const isBlocked = (date, time) => Array.isArray(settings.blockedSlots[date]) && settings.blockedSlots[date].includes(time);
+
+// Un créneau est-il réellement libre ? (vérif. en base pour le flux paiement)
+async function slotFree(date, time) {
+  if (isBlocked(date, time)) return false;
+  const bookings = await getBookings();
+  return !bookings.some((b) => b.date === date && b.time === time);
+}
 
 function unavailableMap(bookings) {
   const today = ymdToday();
@@ -199,15 +292,84 @@ function unavailableMap(bookings) {
 }
 function dateIsOpen(date) {
   const dc = settings.schedule[dowOf(date)];
-  return !!(dc && dc.open) && !settings.closedDates.includes(date);
+  return !!(dc && dc.open && Array.isArray(dc.ranges) && dc.ranges.length > 0) && !settings.closedDates.includes(date);
+}
+
+/* ---------- PayPal : API REST v2 (fetch natif, sans dépendance) ---------- */
+// Récupère (et cache) un access token OAuth2.
+async function paypalToken() {
+  const now = Date.now();
+  if (ppToken && now < ppTokenExp - 60_000) return ppToken;
+  const basic = Buffer.from(`${PP_CID}:${PP_SECRET}`).toString("base64");
+  const res = await fetch(`${PP_BASE}/v1/oauth2/token`, {
+    method: "POST",
+    headers: { authorization: `Basic ${basic}`, "content-type": "application/x-www-form-urlencoded" },
+    body: "grant_type=client_credentials",
+  });
+  if (!res.ok) throw new Error("PayPal token " + res.status + " " + (await res.text()));
+  const j = await res.json();
+  ppToken = j.access_token;
+  ppTokenExp = now + (j.expires_in || 32400) * 1000;
+  return ppToken;
+}
+async function ppAuthHeaders() { return { authorization: `Bearer ${await paypalToken()}`, "content-type": "application/json" }; }
+
+// Crée une commande PayPal (acompte seulement). Montant en euros.
+async function paypalCreateOrder(euros, bookingRef) {
+  const res = await fetch(`${PP_BASE}/v2/checkout/orders`, {
+    method: "POST",
+    headers: await ppAuthHeaders(),
+    body: JSON.stringify({
+      intent: "CAPTURE",
+      purchase_units: [{
+        amount: { currency_code: "EUR", value: Number(euros).toFixed(2) },
+        description: "Acompte RDV · " + bookingRef,
+      }],
+      application_context: {
+        brand_name: "JOHAN Barbier",
+        user_action: "PAY_NOW",
+        shipping_preference: "NO_SHIPPING",
+      },
+    }),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error("PayPal createOrder " + res.status + " " + JSON.stringify(j));
+  return j.id; // orderID
+}
+
+// Capture une commande approuvée. Renvoie { id (capture), amount } ou jette.
+async function paypalCapture(orderId) {
+  const res = await fetch(`${PP_BASE}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
+    method: "POST", headers: await ppAuthHeaders(),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error("PayPal capture " + res.status + " " + JSON.stringify(j));
+  const cap = j.purchase_units?.[0]?.payments?.captures?.[0];
+  return {
+    captureId: cap?.id || null,
+    amount: cap?.amount?.value || null,
+    status: cap?.status || j.status,
+  };
+}
+
+// Rembourse une capture (en cas de créneau pris entre la création et l'enregistrement).
+async function paypalRefund(captureId) {
+  if (!captureId) return false;
+  try {
+    const res = await fetch(`${PP_BASE}/v2/payments/captures/${encodeURIComponent(captureId)}/refund`, {
+      method: "POST", headers: await ppAuthHeaders(),
+    });
+    return res.ok;
+  } catch (e) { console.error("[paypal] refund:", e.message); return false; }
 }
 
 /* ---------- notifications ---------- */
 async function notifyTelegram(b) {
   if (!TG_TOKEN || !TG_CHAT) { console.warn("[telegram] non configuré"); return false; }
+  const depositLine = b.depositPaid ? `\n💰 *Acompte ${b.depositAmount}€ réglé* (reste ${b.price - b.depositAmount}€ sur place)` : "";
   const text =
     `📅 *Nouvelle réservation*\n\n✂️ ${b.serviceLabel} — ${b.price}€\n` +
-    `🗓️ ${b.dateLabel} à *${b.time}*\n👤 ${b.name}\n📞 ${b.phone}`;
+    `🗓️ ${b.dateLabel} à *${b.time}*\n👤 ${b.name}\n📞 ${b.phone}${depositLine}`;
   try {
     const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
       method: "POST", headers: { "content-type": "application/json" },
@@ -258,6 +420,11 @@ function buildEmailHTML(b) {
                 <td style="font-size:13px;color:#7a7a7c;padding:6px 0;">Tarif</td>
                 <td align="right" style="font-size:18px;color:#d8341f;font-weight:bold;padding:6px 0;">${b.price}&nbsp;€</td>
               </tr>
+              ${b.depositPaid ? `<tr><td colspan="2" style="border-top:1px solid #ecebe7;font-size:0;line-height:0;">&nbsp;</td></tr>
+              <tr>
+                <td style="font-size:13px;color:#7a7a7c;padding:6px 0;">Acompte réglé</td>
+                <td align="right" style="font-size:15px;color:#1c8a4b;font-weight:bold;padding:6px 0;">${b.depositAmount}&nbsp;€&nbsp;·&nbsp;reste ${b.price - b.depositAmount}&nbsp;€</td>
+              </tr>` : ""}
             </table>
           </td></tr>
         </table>
@@ -354,36 +521,49 @@ function serveStatic(req, res) {
   if (!filePath.startsWith(ROOT)) { res.writeHead(403); return res.end("Forbidden"); }
   const base = path.basename(filePath);
   if (base === ".env" || filePath.startsWith(DATA_DIR)) { res.writeHead(404); return res.end("Not found"); }
+  const ext = path.extname(filePath).toLowerCase();
+  const isCode = [".html", ".js", ".css"].includes(ext);
+  // Anti-cache pour le code (HTML/JS/CSS) : on force le navigateur à toujours
+  // revalider auprès du serveur. Évite de servir un vieux admin.js après une mise à jour.
+  const headers = { "content-type": MIME[ext] || "application/octet-stream" };
+  if (isCode) { headers["cache-control"] = "no-cache, no-store, must-revalidate"; headers.pragma = "no-cache"; headers.expires = "0"; }
   readFile(filePath)
-    .then((buf) => { res.writeHead(200, { "content-type": MIME[path.extname(filePath).toLowerCase()] || "application/octet-stream" }); res.end(buf); })
+    .then((buf) => { res.writeHead(200, headers); res.end(buf); })
     .catch(() => { res.writeHead(404); res.end("Not found"); });
 }
 
 /* ---------- réservation (public) ---------- */
-async function handleBook(req, res) {
-  const p = await readJSON(req);
-  if (!p) return json(res, 400, { ok: false, error: "json_invalide" });
-
+// Valide le payload d'une réservation. Renvoie { ok, svc, ... } ou { ok:false, error }.
+async function validateBookingPayload(p) {
   const service = String(p.service || "");
   const date = String(p.date || "");
   const time = String(p.time || "");
   const name = String(p.name || "").trim();
   const phone = String(p.phone || "").trim();
 
-  if (!SERVICES[service]) return json(res, 400, { ok: false, error: "prestation_invalide" });
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json(res, 400, { ok: false, error: "date_invalide" });
-  if (name.length < 2) return json(res, 400, { ok: false, error: "nom_invalide" });
-  if (phone.replace(/\D/g, "").length < 9) return json(res, 400, { ok: false, error: "tel_invalide" });
-  if (new Date(date + "T00:00:00") < ymdToday()) return json(res, 400, { ok: false, error: "date_passee" });
-  if (!dateIsOpen(date)) return json(res, 400, { ok: false, error: "jour_ferme" });
-  if (!genSlotsForDow(dowOf(date)).includes(time)) return json(res, 400, { ok: false, error: "heure_invalide" });
-  if (isBlocked(date, time)) return json(res, 409, { ok: false, error: "creneau_pris" });
+  if (!SERVICES[service]) return { ok: false, error: "prestation_invalide", status: 400 };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: "date_invalide", status: 400 };
+  if (name.length < 2) return { ok: false, error: "nom_invalide", status: 400 };
+  if (phone.replace(/\D/g, "").length < 9) return { ok: false, error: "tel_invalide", status: 400 };
+  if (new Date(date + "T00:00:00") < ymdToday()) return { ok: false, error: "date_passee", status: 400 };
+  if (!dateIsOpen(date)) return { ok: false, error: "jour_ferme", status: 400 };
+  if (!genSlotsForDow(dowOf(date)).includes(time)) return { ok: false, error: "heure_invalide", status: 400 };
+  if (isBlocked(date, time)) return { ok: false, error: "creneau_pris", status: 409 };
+  return { ok: true, service, date, time, name, phone, svc: SERVICES[service] };
+}
 
-  const svc = SERVICES[service];
+async function handleBook(req, res) {
+  const p = await readJSON(req);
+  if (!p) return json(res, 400, { ok: false, error: "json_invalide" });
+
+  const v = await validateBookingPayload(p);
+  if (!v.ok) return json(res, v.status, { ok: false, error: v.error });
+
   const booking = {
-    id: `${date}-${time}-${crypto.randomBytes(3).toString("hex")}`,
-    service, serviceLabel: svc.label, price: svc.price,
-    date, dateLabel: fmtDateFR(date), time, name, phone,
+    id: `${v.date}-${v.time}-${crypto.randomBytes(3).toString("hex")}`,
+    service: v.service, serviceLabel: v.svc.label, price: v.svc.price,
+    date: v.date, dateLabel: fmtDateFR(v.date), time: v.time, name: v.name, phone: v.phone,
+    depositPaid: false, depositAmount: null, paypalOrder: null,
     createdAt: new Date().toISOString(),
   };
   // La contrainte UNIQUE (date, time) en base garantit qu'un créneau ne peut être pris
@@ -392,24 +572,86 @@ async function handleBook(req, res) {
   if (result.conflict) return json(res, 409, { ok: false, error: "creneau_pris" });
 
   const [tg, mail] = await Promise.all([notifyTelegram(booking), notifyEmail(booking)]);
-  console.log(`[résa] ${booking.dateLabel} ${time} — ${svc.label} — ${name} (${phone})  tg:${tg} mail:${mail}`);
+  console.log(`[résa] ${booking.dateLabel} ${v.time} — ${v.svc.label} — ${v.name} (${v.phone})  tg:${tg} mail:${mail}`);
   return json(res, 200, { ok: true, id: booking.id, notified: tg || mail });
+}
+
+/* ---------- acompte PayPal (public) ---------- */
+// Étape 1 : crée la commande PayPal (acompte). Vérifie que le créneau est libre.
+async function handlePaypalOrder(req, res) {
+  if (!PP_READY) return json(res, 503, { ok: false, error: "paiement_indisponible" });
+  if (!settings.deposit.required) return json(res, 400, { ok: false, error: "acompte_desactive" });
+
+  const p = await readJSON(req);
+  if (!p) return json(res, 400, { ok: false, error: "json_invalide" });
+
+  const v = await validateBookingPayload(p);
+  if (!v.ok) return json(res, v.status, { ok: false, error: v.error });
+  if (!(await slotFree(v.date, v.time))) return json(res, 409, { ok: false, error: "creneau_pris" });
+
+  const deposit = depositFor(v.svc.price);
+  try {
+    const orderId = await paypalCreateOrder(deposit, `${v.dateLabel} ${v.time}`);
+    return json(res, 200, { ok: true, orderID: orderId, deposit, price: v.svc.price, percent: settings.deposit.percent });
+  } catch (e) {
+    console.error("[paypal] order:", e.message);
+    return json(res, 502, { ok: false, error: "paiement_creation" });
+  }
+}
+
+// Étape 2 : capture le paiement puis enregistre la résa. Si le créneau est pris
+// entre-temps → on rembourse automatiquement et on renvoie creneau_pris.
+async function handlePaypalCapture(req, res) {
+  if (!PP_READY) return json(res, 503, { ok: false, error: "paiement_indisponible" });
+  const p = await readJSON(req);
+  if (!p || !p.orderID) return json(res, 400, { ok: false, error: "param" });
+
+  const v = await validateBookingPayload(p);
+  if (!v.ok) return json(res, v.status, { ok: false, error: v.error });
+  if (!(await slotFree(v.date, v.time))) return json(res, 409, { ok: false, error: "creneau_pris" });
+
+  // (a) capture le paiement
+  let cap;
+  try { cap = await paypalCapture(p.orderID); }
+  catch (e) { console.error("[paypal] capture:", e.message); return json(res, 502, { ok: false, error: "paiement_capture" }); }
+
+  if (cap.status !== "COMPLETED" && cap.status !== "PENDING") {
+    return json(res, 402, { ok: false, error: "paiement_echoue", status: cap.status });
+  }
+
+  const deposit = depositFor(v.svc.price);
+  // (b) enregistre la résa avec le statut d'acompte
+  const booking = {
+    id: `${v.date}-${v.time}-${crypto.randomBytes(3).toString("hex")}`,
+    service: v.service, serviceLabel: v.svc.label, price: v.svc.price,
+    date: v.date, dateLabel: fmtDateFR(v.date), time: v.time, name: v.name, phone: v.phone,
+    depositPaid: true, depositAmount: deposit, paypalOrder: p.orderID,
+    createdAt: new Date().toISOString(),
+  };
+  const result = await addBooking(booking);
+  // (c) si le créneau a été pris entre la création et maintenant → remboursement auto
+  if (result.conflict) {
+    console.warn(`[paypal] créneau ${v.date} ${v.time} pris après capture → remboursement ${cap.captureId}`);
+    await paypalRefund(cap.captureId);
+    return json(res, 409, { ok: false, error: "creneau_pris", refunded: true });
+  }
+
+  // (d) notifications
+  const [tg, mail] = await Promise.all([notifyTelegram(booking), notifyEmail(booking)]);
+  console.log(`[résa+acompte] ${booking.dateLabel} ${v.time} — ${v.svc.label} — ${v.name} (${v.phone})  acompte:${deposit}€  tg:${tg} mail:${mail}`);
+  return json(res, 200, { ok: true, id: booking.id, deposit, notified: tg || mail });
 }
 
 /* ---------- admin ---------- */
 function validateSettings(s) {
-  const out = { step: 30, schedule: {}, closedDates: [], blockedSlots: {}, notifyEmail: "" };
+  const out = { step: 30, schedule: {}, closedDates: [], blockedSlots: {}, notifyEmail: "", deposit: { required: false, percent: 50 } };
   if ([15, 20, 30, 45, 60].includes(Number(s.step))) out.step = Number(s.step);
 
   if (!s.schedule || typeof s.schedule !== "object") return null;
   for (let d = 0; d < 7; d++) {
     const src = s.schedule[d] || s.schedule[String(d)];
-    if (!src) { out.schedule[d] = newDay(false); continue; }
-    const open = !!src.open;
-    const ot = /^\d{2}:\d{2}$/.test(src.openTime) ? src.openTime : "11:00";
-    const ct = /^\d{2}:\d{2}$/.test(src.closeTime) ? src.closeTime : "21:00";
-    if (open && hhmmToMin(ct) <= hhmmToMin(ot)) return null; // horaires incohérents
-    out.schedule[d] = newDay(open, ot, ct);
+    if (!src) { out.schedule[d] = { open: false, ranges: [] }; continue; }
+    out.schedule[d] = normalizeDay(src);
   }
 
   if (Array.isArray(s.closedDates)) out.closedDates = s.closedDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
@@ -422,6 +664,8 @@ function validateSettings(s) {
     if (e === "" || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) out.notifyEmail = e;
     else return null; // adresse invalide
   }
+  // acompte (active uniquement si PayPal est configuré côté serveur)
+  out.deposit = normalizeDeposit(s.deposit);
   return out;
 }
 
@@ -444,7 +688,7 @@ async function handleAdmin(req, res, pathname) {
   if (pathname === "/api/admin/state" && req.method === "GET") {
     const bookings = await getBookings();
     bookings.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-    return json(res, 200, { ok: true, settings, bookings, services: SERVICES, emailReady: !!EMAIL_API_KEY });
+    return json(res, 200, { ok: true, settings, bookings, services: SERVICES, emailReady: !!EMAIL_API_KEY, paypalReady: PP_READY, paypalLive: PP_LIVE });
   }
   if (pathname === "/api/admin/settings" && req.method === "POST") {
     const p = await readJSON(req);
@@ -494,11 +738,16 @@ const server = http.createServer(async (req, res) => {
           ok: true,
           config: {
             schedule: settings.schedule, step: settings.step, closedDates: settings.closedDates,
+            deposit: settings.deposit,
+            paypalClientId: PP_CID, // public par conception (le secret, lui, reste serveur)
+            paypalLive: PP_LIVE,
           },
           unavailable: unavailableMap(bookings),
         });
       }
       if (pathname === "/api/book" && req.method === "POST") return await handleBook(req, res);
+      if (pathname === "/api/paypal/order" && req.method === "POST") return await handlePaypalOrder(req, res);
+      if (pathname === "/api/paypal/capture" && req.method === "POST") return await handlePaypalCapture(req, res);
       if (pathname.startsWith("/api/admin/")) return await handleAdmin(req, res, pathname);
       return json(res, 404, { ok: false, error: "route_inconnue" });
     } catch (e) {
@@ -516,6 +765,7 @@ const server = http.createServer(async (req, res) => {
   server.listen(PORT, () => {
     console.log(`\n  JOHAN · serveur → http://localhost:${PORT}   (admin: /admin)`);
     console.log(`  Stockage : ${USE_SB ? "Supabase ✓" : "fichiers JSON locaux"} | Jours ouverts : ${Object.values(settings.schedule).filter((d) => d.open).length}/7 | Créneau : ${settings.step} min`);
-    console.log(`  Telegram: ${TG_TOKEN && TG_CHAT ? "✓" : "✗"}  ·  E-mail: ${EMAIL_API_KEY && EMAIL_TO ? "✓" : "✗"}  ·  Admin: ${ADMIN_PASSWORD ? "✓" : "✗ (ADMIN_PASSWORD manquant)"}\n`);
+    console.log(`  Telegram: ${TG_TOKEN && TG_CHAT ? "✓" : "✗"}  ·  E-mail: ${EMAIL_API_KEY && EMAIL_TO ? "✓" : "✗"}  ·  Admin: ${ADMIN_PASSWORD ? "✓" : "✗ (ADMIN_PASSWORD manquant)"}`);
+    console.log(`  PayPal: ${PP_READY ? (PP_LIVE ? "live ✓" : "sandbox ✓") : "✗ (PAYPAL_CLIENT_ID/SECRET manquants → réservation sans acompte)"}  ·  Acompte: ${settings.deposit.required ? `exigé (${settings.deposit.percent}%)` : "désactivé"}\n`);
   });
 })();

@@ -23,13 +23,16 @@ const DAYS_SCAN = 30;        // on balaye jusqu'à 30 jours pour trouver les jou
 const STORAGE_KEY = "johan_rdv_v1";
 
 /* Réglages : valeurs par défaut, écrasées par /api/config (panel admin).
-   schedule[0..6] (0=dimanche) = { open, openTime, closeTime } */
-const defDay = () => ({ open: true, openTime: "11:00", closeTime: "21:00" });
+   schedule[0..6] (0=dimanche) = { open, ranges: [ {start, end}, ... ] }
+   (plusieurs plages par jour pour gérer les pauses ; 1 plage = cas particulier) */
+const defDay = () => ({ open: true, ranges: [{ start: "11:00", end: "21:00" }] });
 let cfg = {
   step: 30,
   schedule: { 0: defDay(), 1: defDay(), 2: defDay(), 3: defDay(), 4: defDay(), 5: defDay(), 6: defDay() },
   closedDates: [],
   unavailable: {},
+  deposit: { required: false, percent: 50 },  // acompte PayPal (activé par l'admin)
+  paypalClientId: "",                          // renseigné par /api/config si PayPal est configuré
 };
 
 /* ---------- petits utilitaires ---------- */
@@ -39,15 +42,19 @@ const pad2 = (n) => String(n).padStart(2, "0");
 const hhmmToMin = (s) => { const [h, m] = s.split(":").map(Number); return h * 60 + m; };
 const minutesToHHMM = (m) => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
 const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-const dayCfg = (dow) => (cfg.schedule && (cfg.schedule[dow] || cfg.schedule[String(dow)])) || { open: false, openTime: "11:00", closeTime: "21:00" };
+const dayCfg = (dow) => (cfg.schedule && (cfg.schedule[dow] || cfg.schedule[String(dow)])) || { open: false, ranges: [] };
 function slotsForDate(dateKey) {
   const dc = dayCfg(new Date(dateKey + "T00:00:00").getDay());
-  if (!dc.open) return [];
-  const out = [], open = hhmmToMin(dc.openTime), close = hhmmToMin(dc.closeTime);
-  for (let m = open; m <= close; m += cfg.step) out.push(minutesToHHMM(m)); // dernier créneau = heure de fermeture
-  return out;
+  if (!dc.open || !Array.isArray(dc.ranges)) return [];
+  const out = new Set();
+  for (const r of dc.ranges) {
+    if (!r || !r.start || !r.end) continue;
+    const start = hhmmToMin(r.start), end = hhmmToMin(r.end);
+    for (let m = start; m <= end; m += cfg.step) out.add(minutesToHHMM(m)); // dernier créneau = heure de fermeture
+  }
+  return [...out].sort((a, b) => a.localeCompare(b));
 }
-const dayIsOpen = (d) => dayCfg(d.getDay()).open && !cfg.closedDates.includes(ymd(d));
+const dayIsOpen = (d) => { const c = dayCfg(d.getDay()); return !!(c.open && Array.isArray(c.ranges) && c.ranges.length) && !cfg.closedDates.includes(ymd(d)); };
 
 const fmtDow   = new Intl.DateTimeFormat("fr-FR", { weekday: "short" });
 const fmtMon   = new Intl.DateTimeFormat("fr-FR", { month: "short" });
@@ -166,6 +173,8 @@ async function fetchConfig() {
         if (data.config.schedule) cfg.schedule = data.config.schedule;
         if (data.config.step) cfg.step = data.config.step;
         cfg.closedDates = Array.isArray(data.config.closedDates) ? data.config.closedDates : [];
+        if (data.config.deposit) cfg.deposit = data.config.deposit;
+        cfg.paypalClientId = data.config.paypalClientId || "";
       }
       cfg.unavailable = data.unavailable || {};
     }
@@ -173,6 +182,11 @@ async function fetchConfig() {
     /* serveur indisponible : on garde les valeurs par défaut + repli localStorage */
   }
 }
+
+// Montant de l'acompte pour une prestation donnée.
+const depositFor = (price) => Math.ceil((price * cfg.deposit.percent) / 100);
+// L'acompte n'est exigé que si l'admin l'a activé ET que PayPal est configuré côté serveur.
+const paymentRequired = () => !!(cfg.deposit.required && cfg.paypalClientId);
 
 function getLocalBookings() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; }
@@ -354,7 +368,16 @@ function updateSummary() {
 
   const name = $("#cust-name").value.trim();
   const phone = $("#cust-phone").value.trim();
-  submit.disabled = !(state.service && state.date && state.time && name.length >= 2 && validPhone(phone));
+  const ready = !!(state.service && state.date && state.time && name.length >= 2 && validPhone(phone));
+  submit.disabled = !ready;
+  // Libellé adapté : acompte si paiement requis, confirmation sinon.
+  if (ready) {
+    submit.textContent = paymentRequired()
+      ? `Payer l'acompte de ${depositFor(SERVICES[state.service].price)}€ et réserver`
+      : "Confirmer le rendez-vous";
+  } else {
+    submit.textContent = "Confirmer le rendez-vous";
+  }
 }
 
 function validPhone(v) {
@@ -367,7 +390,6 @@ function validPhone(v) {
    ============================================================ */
 async function handleSubmit() {
   const errorEl = $("#booking-error");
-  const submit = $("#booking-submit");
   errorEl.textContent = "";
 
   const nameEl = $("#cust-name");
@@ -391,6 +413,19 @@ async function handleSubmit() {
     return;
   }
 
+  // Branche l'étape acompte si l'admin l'a activée (et PayPal configuré) ;
+  // sinon on garde le flux gratuit d'origine.
+  if (paymentRequired()) {
+    await showPaymentStep(name, phone);
+  } else {
+    await submitBooking(name, phone);
+  }
+}
+
+/* ---------- flux gratuit (réservation sans acompte) ---------- */
+async function submitBooking(name, phone) {
+  const errorEl = $("#booking-error");
+  const submit = $("#booking-submit");
   const s = SERVICES[state.service];
   const d = new Date(state.date + "T00:00:00");
   const dateLabel = fmtFull.format(d);
@@ -444,18 +479,138 @@ async function handleSubmit() {
   submit.textContent = submitLabel;
 }
 
-function showSuccess(s, dateLabel, viaServer) {
+/* ---------- flux acompte PayPal ---------- */
+// Affiche l'étape paiement avec le montant d'acompte et charge le SDK PayPal.
+async function showPaymentStep(name, phone) {
+  const s = SERVICES[state.service];
+  const d = new Date(state.date + "T00:00:00");
+  const dateLabel = fmtFull.format(d);
+  const deposit = depositFor(s.price);
+
   $("#booking-form").hidden = true;
+  const pay = $("#booking-pay");
+  pay.hidden = false;
+  $("#pay-recap").innerHTML = `<b>${s.label}</b> · ${s.price}€<br>${dateLabel} à <b>${state.time}</b>`;
+  $("#pay-amount").innerHTML = `Acompte à régler : <b>${deposit}€</b> <span class="pay__remaining">(reste ${s.price - deposit}€ sur place)</span>`;
+  $("#pay-error").textContent = "";
+  pay.scrollIntoView({ behavior: "smooth", block: "center" });
+
+  try {
+    await loadPaypalSDK();
+  } catch {
+    $("#pay-error").textContent = "Impossible de charger PayPal. Réessaie dans un instant.";
+    return;
+  }
+
+  const container = $("#paypal-button-container");
+  container.innerHTML = "";
+  if (!window.paypal) {
+    $("#pay-error").textContent = "Impossible de charger PayPal. Réessaie dans un instant.";
+    return;
+  }
+
+  window.paypal.Buttons({
+    style: { layout: "vertical", shape: "rect", label: "pay", color: "black" },
+    // Crée la commande côté serveur (vérifie le créneau + calcule l'acompte).
+    createOrder: async () => {
+      const res = await fetch("/api/paypal/order", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ service: state.service, date: state.date, time: state.time, name, phone }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.status === 409 || (data && data.error === "creneau_pris")) {
+        handleSlotTaken();
+        throw new Error("creneau_pris");
+      }
+      if (!res.ok || !data || !data.ok) {
+        $("#pay-error").textContent = "Impossible de préparer le paiement. Réessaie.";
+        throw new Error("order_failed");
+      }
+      return data.orderID;
+    },
+    // Le client approuve sur PayPal → on capture côté serveur (qui enregistre la résa).
+    onApprove: async (approval) => {
+      $("#pay-error").textContent = "";
+      const res = await fetch("/api/paypal/capture", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ orderID: approval.orderID, service: state.service, date: state.date, time: state.time, name, phone }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.status === 409 || (data && data.error === "creneau_pris")) {
+        handleSlotTaken();
+        return;
+      }
+      if (!res.ok || !data || !data.ok) {
+        $("#pay-error").textContent = "Le paiement n'a pas pu être validé. Réessaie ou contacte Johan.";
+        return;
+      }
+      addBooking(state.date, state.time);
+      buildICS(s, d, dateLabel, name);
+      showSuccess(s, dateLabel, true, deposit);
+      showToast("Acompte réglé, rendez-vous confirmé ✓");
+    },
+    onCancel: () => { $("#pay-error").textContent = "Paiement annulé. Tu peux recommencer."; },
+    onError: (err) => {
+      // "creneau_pris" est déjà géré dans createOrder ; on ignore les erreurs attendues.
+      if (err && /creneau_pris|order_failed/.test(String(err.message))) return;
+      $("#pay-error").textContent = "Une erreur est survenue. Réessaie.";
+    },
+  }).render(container);
+}
+
+// Charge le SDK PayPal une seule fois (currency EUR, accompte = capture immédiate).
+let paypalSdkLoading = null;
+function loadPaypalSDK() {
+  if (window.paypal) return Promise.resolve();
+  if (paypalSdkLoading) return paypalSdkLoading;
+  paypalSdkLoading = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(cfg.paypalClientId)}&currency=EUR&intent=capture`;
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("sdk_load_failed"));
+    document.head.appendChild(s);
+  });
+  return paypalSdkLoading;
+}
+
+// Créneau pris pendant le flux : on revient au formulaire et rafraîchit les créneaux.
+function handleSlotTaken() {
+  $("#pay-error").textContent = "";
+  backFromPayment();
+  const errorEl = $("#booking-error");
+  errorEl.textContent = "Ce créneau vient d'être pris, choisis-en un autre.";
+  fetchConfig().then(() => { buildSlots(); state.time = null; updateSummary(); });
+  $("#reserver").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function backFromPayment() {
+  $("#booking-pay").hidden = true;
+  $("#booking-form").hidden = false;
+  $("#paypal-button-container").innerHTML = "";
+  $("#reserver").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function showSuccess(s, dateLabel, viaServer, depositPaid) {
+  $("#booking-form").hidden = true;
+  const pay = $("#booking-pay"); if (pay) pay.hidden = true;
   const box = $("#booking-success");
   box.hidden = false;
+  const depositLine = depositPaid
+    ? `<br><span class="success__deposit">Acompte ${depositPaid}€ réglé · reste ${s.price - depositPaid}€ sur place</span>`
+    : "";
   $("#success-recap").innerHTML =
-    `<b>${s.label}</b> · ${s.price}€<br>${dateLabel} à <b>${state.time}</b>`;
+    `<b>${s.label}</b> · ${s.price}€<br>${dateLabel} à <b>${state.time}</b>${depositLine}`;
 
   const ig = $("#success-ig");
   const note = $("#success-note");
   if (viaServer) {
     if (ig) ig.style.display = "none";
-    if (note) note.textContent = "Ta demande est partie chez Johan, il te confirme rapidement.";
+    if (note) note.textContent = depositPaid
+      ? "Ton acompte est réglé, le rendez-vous est bloqué. Le solde se règle sur place."
+      : "Ta demande est partie chez Johan, il te confirme rapidement.";
   } else {
     if (ig) ig.style.display = "";
     if (note) note.textContent = "Dernière étape : envoie-moi le récap sur Instagram pour que je valide. Le message est déjà copié.";
@@ -506,6 +661,7 @@ function resetBooking() {
   $("#cust-name").classList.remove("is-error");
   $("#cust-phone").classList.remove("is-error");
   $("#booking-error").textContent = "";
+  const pay = $("#booking-pay"); if (pay) { pay.hidden = true; $("#paypal-button-container").innerHTML = ""; }
   buildServiceChips();
   buildSlots();
   updateSummary();
@@ -563,24 +719,33 @@ function initBookTriggers() {
 const DAY_FULL = ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"];
 const fmtHeure = (t) => { const [h, m] = t.split(":"); return m === "00" ? `${parseInt(h, 10)}h` : `${parseInt(h, 10)}h${m}`; };
 
+// Étiquette d'un jour : concatène les plages ("10h – 12h, 14h – 19h") ou "Fermé".
+const dayLabel = (c) => {
+  if (!c || !c.open || !Array.isArray(c.ranges) || c.ranges.length === 0) return "Fermé";
+  return c.ranges.map((r) => `${fmtHeure(r.start)} – ${fmtHeure(r.end)}`).join(", ");
+};
+
 function renderHours() {
   const order = [1, 2, 3, 4, 5, 6, 0]; // Lundi → Dimanche
   const list = $("#hours-list");
   if (list) {
     list.innerHTML = order.map((d) => {
       const c = dayCfg(d);
-      const val = c.open ? `${fmtHeure(c.openTime)} – ${fmtHeure(c.closeTime)}` : "Fermé";
-      return `<div class="hours-row"><span>${DAY_FULL[d]}</span><span${c.open ? "" : ' class="is-closed"'}>${val}</span></div>`;
+      const open = !!(c.open && Array.isArray(c.ranges) && c.ranges.length);
+      const val = dayLabel(c);
+      return `<div class="hours-row"><span>${DAY_FULL[d]}</span><span${open ? "" : ' class="is-closed"'}>${val}</span></div>`;
     }).join("");
   }
-  // fourchette globale (pour le hero + footer)
+  // fourchette globale (pour le hero + footer) : min(ouvertures) / max(fermetures)
   let minO = null, maxC = null;
   order.forEach((d) => {
     const c = dayCfg(d);
-    if (!c.open) return;
-    const o = hhmmToMin(c.openTime), cl = hhmmToMin(c.closeTime);
-    if (minO === null || o < minO) minO = o;
-    if (maxC === null || cl > maxC) maxC = cl;
+    if (!c.open || !Array.isArray(c.ranges)) return;
+    for (const r of c.ranges) {
+      const o = hhmmToMin(r.start), cl = hhmmToMin(r.end);
+      if (minO === null || o < minO) minO = o;
+      if (maxC === null || cl > maxC) maxC = cl;
+    }
   });
   const env = minO !== null ? `${fmtHeure(minutesToHHMM(minO))} – ${fmtHeure(minutesToHHMM(maxC))}` : "Sur RDV";
   const fact = $("#fact-hours"); if (fact) fact.textContent = env;
@@ -627,6 +792,7 @@ function init() {
   $("#cust-phone").addEventListener("input", updateSummary);
   $("#booking-submit").addEventListener("click", handleSubmit);
   $("#success-reset").addEventListener("click", resetBooking);
+  const payBack = $("#pay-back"); if (payBack) payBack.addEventListener("click", backFromPayment);
   $("#success-ics").addEventListener("click", () => {
     if (!icsURL) return;
     const a = document.createElement("a");

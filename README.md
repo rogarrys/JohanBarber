@@ -8,6 +8,8 @@ Quand un client réserve :
 2. le créneau devient **indisponible pour tout le monde** (planning partagé) ;
 3. **Johan reçoit la demande sur Telegram** (prestation, date, heure, prénom, téléphone).
 
+Optionnel : si l'**acompte PayPal** est activé (voir plus bas), le client règle un acompte en ligne pour bloquer le rendez-vous, et le solde est payé sur place.
+
 ---
 
 ## 🚀 Lancer le site
@@ -91,11 +93,46 @@ La contrainte `UNIQUE(date, time)` en base **interdit deux réservations sur le 
 
 ---
 
+## 💶 Acompte PayPal pour bloquer le rendez-vous (optionnel)
+
+Tu peux exiger un **acompte en ligne** (par défaut la moitié du prix) au moment de la réservation : le client paie l'acompte via PayPal, ce qui bloque le créneau ; le solde est réglé sur place. Johan active/désactive l'acompte et choisit le pourcentage dans le panel admin.
+
+### Mise en place
+
+1. **Crée une app PayPal.** Va sur [developer.paypal.com](https://developer.paypal.com) → *My Apps & Credentials*. Sous **REST API apps**, crée une app.
+2. **Récupère les clés.** Copie le **Client ID** et le **Secret**. Commence par l'onglet **Sandbox** (argent fictif pour tester), puis passe à **Live** pour de vrais paiements.
+3. **Renseigne-les dans `.env` :**
+   ```
+   PAYPAL_CLIENT_ID=ton_client_id
+   PAYPAL_CLIENT_SECRET=ton_secret
+   PAYPAL_ENV=sandbox   # sandbox = test · live = paiements réels
+   ```
+4. **(Supabase)** Exécute une fois le bloc `ALTER TABLE ... add column if not exists deposit_paid / deposit_amount / paypal_order` de [`supabase-setup.sql`](supabase-setup.sql) dans le SQL Editor, pour stocker le statut d'acompte de chaque RDV.
+5. **Relance** `npm start`. Dans le panel admin (`/admin`), une carte **« Acompte & paiement »** apparaît : coche « Exiger un acompte » et choisis le pourcentage.
+
+### Tester en sandbox
+
+- Crée un **compte buyer** sandbox (developer.paypal.com → *Testing* → *Sandbox Accounts*) avec de l'argent fictif.
+- Réserve sur le site, paie avec ce compte buyer → la résa est enregistrée avec le badge « Acompte X€ ✓ » et tu reçois la notif Telegram/e-mail.
+
+### Sécurité & robustesse
+
+- Le **Secret** ne quitte jamais le serveur. Le *Client ID* est public par conception (envoyé au navigateur pour charger les boutons PayPal).
+- **Anti-double-réservation** : le paiement est **capturé juste avant l'enregistrement** de la résa. Si le créneau a été pris entre-temps (par quelqu'un d'autre), le serveur **rembourse automatiquement** l'acompte et prévient le client.
+- Désactiver l'acompte dans l'admin (ou retirer les clés PayPal du `.env`) ramène au flux gratuit d'origine : rien ne casse.
+
+### Passer en paiements réels (live)
+
+- Sur developer.paypal.com, récupère les clés de l'onglet **Live**.
+- Dans `.env` : remplace les clés par celles de Live et mets `PAYPAL_ENV=live`. Relance.
+
+---
+
 ## 🌐 Mettre le site en ligne (pour que les clients y accèdent)
 
 Le site a besoin d'un serveur Node qui tourne en permanence. Options gratuites/simples :
 
-- **Render.com** ou **Railway.app** : crée un service Node, connecte le dépôt GitHub, commande de démarrage `npm start`, et ajoute les variables d'environnement dans leurs réglages (pas le fichier `.env` là-bas) : `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ADMIN_PASSWORD`, `SUPABASE_URL`, `SUPABASE_KEY`, et (optionnel) `EMAIL_API_KEY` + `EMAIL_TO`.
+- **Render.com** ou **Railway.app** : crée un service Node, connecte le dépôt GitHub, commande de démarrage `npm start`, et ajoute les variables d'environnement dans leurs réglages (pas le fichier `.env` là-bas) : `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ADMIN_PASSWORD`, `SUPABASE_URL`, `SUPABASE_KEY`, et (optionnel) `EMAIL_API_KEY` + `EMAIL_TO`, ainsi que `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_ENV=live`.
   > Grâce à Supabase, les réservations et réglages **sont conservés** même après un redéploiement.
 - **Un petit VPS** : `npm start` derrière un reverse-proxy (nginx) ou avec `pm2`.
 
@@ -118,10 +155,10 @@ Mets ensuite l'adresse obtenue dans ta bio Instagram.
 index.html      → la page
 styles.css      → le design
 script.js       → la réservation côté client  (← pseudo Insta à modifier ici)
-server.js       → le serveur (site + API + Telegram)
+server.js       → le serveur (site + API + Telegram + acompte PayPal)
 telegram-setup.js → aide pour trouver ton chat id Telegram
 package.json    → commandes (npm start, npm run chat-id)
-.env.example    → modèle de config Telegram (à copier en .env)
+.env.example    → modèle de config (Telegram, Supabase, PayPal…) à copier en .env
 data/bookings.json → réservations enregistrées (créé automatiquement)
 assets/         → vidéo + photos optimisées
 ```

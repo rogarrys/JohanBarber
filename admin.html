@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="admin.css" />
 </head>
-<body class="admin">
+<body class="admin no-payments">
 
   <!-- ====== LOGIN ====== -->
   <section class="login" id="login" hidden>
@@ -54,6 +54,32 @@
         <div class="acard__foot">
           <button class="btn btn--primary" id="save-settings">Enregistrer les horaires</button>
           <span class="admin-msg" id="settings-msg"></span>
+        </div>
+      </section>
+
+      <!-- Acompte & paiement -->
+      <section class="acard" id="acard-deposit">
+        <h2 class="acard__title">Acompte &amp; paiement</h2>
+        <p class="acard__hint">Exige un acompte PayPal pour bloquer le rendez-vous. Le solde est réglé sur place.</p>
+        <div class="arow arow--toggle">
+          <label class="acheck">
+            <input type="checkbox" id="deposit-required" />
+            <span>Exiger un acompte pour réserver</span>
+          </label>
+        </div>
+        <label class="afield afield--step" id="deposit-percent-field">
+          Pourcentage de l'acompte
+          <select id="deposit-percent">
+            <option value="25">25 %</option>
+            <option value="50">50 % (la moitié)</option>
+            <option value="75">75 %</option>
+            <option value="100">100 % (tout)</option>
+          </select>
+        </label>
+        <p class="acard__note" id="deposit-note"></p>
+        <div class="acard__foot">
+          <button class="btn btn--primary" id="save-deposit">Enregistrer</button>
+          <span class="admin-msg" id="deposit-msg"></span>
         </div>
       </section>
 

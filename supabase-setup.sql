@@ -16,8 +16,19 @@ create table if not exists public.bookings (
   name         text,
   phone        text,
   created_at   timestamptz default now(),
+  -- Acompte PayPal (depuis l'acompte obligatoire)
+  deposit_paid   boolean default false,  -- true si l'acompte a été réglé
+  deposit_amount int,                    -- montant de l'acompte en centimes ou euros (voir server.js)
+  paypal_order   text,                   -- identifiant de commande PayPal
   unique (date, time)
 );
+
+-- 🔄 Mise à jour : si la table existait déjà, ajoute les colonnes d'acompte
+-- (sans écraser les données). À exécuter une fois dans le SQL Editor.
+alter table public.bookings
+  add column if not exists deposit_paid   boolean default false,
+  add column if not exists deposit_amount int,
+  add column if not exists paypal_order   text;
 
 -- Réglages (horaires par jour, congés, créneaux bloqués) : une seule ligne id=1.
 create table if not exists public.settings (

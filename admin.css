@@ -2,6 +2,12 @@
    JOHAN · Panel admin — styles (réutilise les tokens de styles.css)
    ============================================================ */
 
+/* ---- Désactivation globale des éléments de paiement ----
+   La classe "no-payments" sur <body> masque la carte réglages acompte et le badge
+   "acompte payé" sur les RDV. Pour réactiver : retirer "no-payments" de <body> dans admin.html. */
+.no-payments #acard-deposit,
+.no-payments .brow__paid { display: none !important; }
+
 .admin { min-height: 100dvh; }
 
 /* un élément avec [hidden] doit VRAIMENT être masqué (sinon display:grid l'emporte) */
@@ -104,10 +110,27 @@
   transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 .sched-toggle.is-on { background: var(--ink); color: #fff; border-color: var(--ink); }
-.sched-times { display: flex; align-items: center; gap: 0.5rem; }
-.sched-times input { width: auto; flex: 0 1 7rem; padding: 0.5rem 0.6rem; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); font: inherit; }
-.sched-times input:disabled { opacity: 0.5; }
+/* une ou plusieurs plages horaires par jour */
+.sched-ranges { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; }
+.sched-range { display: flex; align-items: center; gap: 0.5rem; }
+.sched-range input { width: auto; flex: 0 1 7rem; padding: 0.5rem 0.6rem; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); font: inherit; }
+.sched-range input:disabled { opacity: 0.5; }
 .sched-sep { color: var(--muted-2); }
+.sched-range-del {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.4rem; height: 1.4rem; border-radius: 999px;
+  background: transparent; color: var(--muted); border: 1px solid var(--line-2);
+  font-size: 1rem; line-height: 1; cursor: pointer;
+}
+.sched-range-del:hover { color: var(--accent); border-color: var(--accent); }
+.sched-range-add {
+  align-self: flex-start;
+  padding: 0.3rem 0.7rem; font-size: 0.8rem; font-weight: 500;
+  border-radius: 999px; border: 1px dashed var(--line-2);
+  background: transparent; color: var(--muted); cursor: pointer;
+}
+.sched-range-add:not(:disabled):hover { color: var(--ink); border-color: var(--ink); }
+.sched-range-add:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* (ancien) jours d'ouverture — conservé au cas où */
 .days { display: flex; flex-wrap: wrap; gap: 0.5rem; }
@@ -159,7 +182,26 @@
 .brow__who .meta { color: var(--muted); font-size: 0.88rem; }
 .brow__who .meta a { color: var(--ink); border-bottom: 1px solid var(--line-2); }
 .brow__svc { font-size: 0.82rem; color: var(--muted); }
+.brow__paid {
+  display: inline-block; margin-top: 0.2rem;
+  padding: 0.15rem 0.5rem; border-radius: 999px;
+  background: rgba(28,138,75,0.12); color: #1c8a4b;
+  font-size: 0.74rem; font-weight: 600; font-family: var(--font-mono);
+}
 .brow__cancel { color: var(--accent); font-weight: 500; font-size: 0.88rem; padding: 0.4rem 0.6rem; }
+
+/* ---- acompte & paiement ---- */
+.arow--toggle { align-items: flex-start; }
+.acheck {
+  display: flex; align-items: center; gap: 0.6rem;
+  font-size: 0.95rem; color: var(--ink); cursor: pointer;
+}
+.acheck input { width: 1.15rem; height: 1.15rem; accent-color: var(--ink); cursor: pointer; }
+.acheck input:disabled { cursor: not-allowed; }
+.acard__note { font-size: 0.85rem; color: var(--muted); margin: 0.2rem 0 0; line-height: 1.4; }
+.acard__note.is-ok { color: #1c8a4b; }
+#deposit-percent-field { margin: 0.8rem 0 0; }
+#deposit-percent-field select:disabled { opacity: 0.5; }
 
 .admin-msg { font-size: 0.88rem; color: var(--muted); }
 .admin-msg--err { color: var(--accent); }
@@ -173,5 +215,5 @@
   .sched-row { grid-template-columns: 1fr auto; row-gap: 0.6rem; }
   .sched-day { grid-column: 1; }
   .sched-toggle { grid-column: 2; grid-row: 1; justify-self: end; }
-  .sched-times { grid-column: 1 / -1; }
+  .sched-ranges { grid-column: 1 / -1; }
 }

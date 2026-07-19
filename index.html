@@ -18,7 +18,7 @@
 
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
+<body class="no-payments">
   <!-- ============ NAV ============ -->
   <header class="nav" id="nav">
     <div class="nav__inner">
@@ -174,7 +174,7 @@
             </div>
 
             <div class="step">
-              <div class="step__label"><span class="step__n">3</span> Heure <span class="step__hint">11h – 21h</span></div>
+              <div class="step__label"><span class="step__n">3</span> Heure <span class="step__hint">selon tes plages</span></div>
               <div class="slot-grid" id="slot-grid" role="radiogroup" aria-label="Choix de l'heure"></div>
             </div>
 
@@ -197,6 +197,18 @@
               <button class="btn btn--primary btn--lg booking__submit" id="booking-submit" disabled>Confirmer le rendez-vous</button>
               <p class="booking__error" id="booking-error" role="alert"></p>
             </div>
+          </div>
+
+          <div class="booking__pay" id="booking-pay" hidden>
+            <div class="pay__head">
+              <h3 class="pay__title">Plus qu'une étape : l'acompte.</h3>
+              <p class="pay__recap" id="pay-recap"></p>
+            </div>
+            <div class="pay__amount" id="pay-amount"></div>
+            <div id="paypal-button-container" class="pay__buttons"></div>
+            <p class="pay__error" id="pay-error" role="alert"></p>
+            <button type="button" class="btn btn--text" id="pay-back">← Modifier ma réservation</button>
+            <p class="pay__note">Paiement sécurisé via PayPal. Le solde est réglé sur place le jour J.</p>
           </div>
 
           <div class="booking__success" id="booking-success" hidden>
