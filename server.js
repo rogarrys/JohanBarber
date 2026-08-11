@@ -32,6 +32,12 @@ const SET_FILE = path.join(DATA_DIR, "settings.json");
 
 const TG_TOKEN = process.env.TELEGRAM_BOT_TOKEN || "";
 const TG_CHAT = process.env.TELEGRAM_CHAT_ID || "";
+// @username du bot (sans @), pour le deep-link client t.me/<username>?start=...
+const TG_USERNAME = (process.env.TELEGRAM_BOT_USERNAME || "").replace(/^@/, "");
+// URL publique HTTPS du site (prod). Vide en local → webhook Telegram non enregistré.
+const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/+$/, "");
+// Secret partagé sécurisant le webhook entrant (header X-Telegram-Bot-Api-Secret-Token).
+const TG_WEBHOOK_SECRET = process.env.TELEGRAM_WEBHOOK_SECRET || "";
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
 const ADMIN_SECRET = process.env.ADMIN_SECRET || ("johan-" + ADMIN_PASSWORD);
 const EMAIL_API_KEY = process.env.EMAIL_API_KEY || "";
@@ -50,6 +56,14 @@ const PP_BASE = PP_LIVE ? "https://api-m.paypal.com" : "https://api-m.sandbox.pa
 const PP_READY = !!(PP_CID && PP_SECRET);
 // token d'accès PayPal mis en cache (validité ~32400s)
 let ppToken = null, ppTokenExp = 0;
+
+/* ---------- Brevo (e-mail de confirmation au CLIENT) ----------
+   API REST Brevo (ex-Sendinblue). Plan gratuit : 300 e-mails/jour, envoi vers
+   n'importe quelle adresse. L'expéditeur (CLIENT_FROM) doit être ajouté dans
+   Brevo → Senders & IP → vérifié par clic dans un e-mail (pas de DNS requis). */
+const BREVO_KEY = process.env.BREVO_API_KEY || "";
+const BREVO_FROM = process.env.CLIENT_FROM || process.env.BREVO_FROM || "JOHAN Barbier <johanduvivier259@gmail.com>";
+const BREVO_READY = !!BREVO_KEY;
 
 /* ---------- prestations ---------- */
 const SERVICES = {
@@ -116,7 +130,8 @@ function sb(path, opts = {}) {
 }
 const rowToBooking = (r) => ({
   id: r.id, service: r.service, serviceLabel: r.service_label, price: r.price,
-  date: r.date, dateLabel: r.date_label, time: r.time, name: r.name, phone: r.phone, createdAt: r.created_at,
+  date: r.date, dateLabel: r.date_label, time: r.time, name: r.name, phone: r.phone,
+  createdAt: r.created_at,
   depositPaid: !!r.deposit_paid, depositAmount: r.deposit_amount ?? null, paypalOrder: r.paypal_order ?? null,
 });
 
@@ -129,12 +144,25 @@ async function getBookings() {
   }
   return loadJSON(BOOK_FILE, { bookings: [] }).bookings;
 }
+// Récupère UNE réservation par son id (pour la confirmation Telegram au client).
+async function getBookingById(id) {
+  if (!id) return null;
+  if (USE_SB) {
+    const res = await sb(`bookings?id=eq.${encodeURIComponent(id)}&select=*`);
+    if (!res.ok) return null;
+    const rows = await res.json();
+    return rows[0] ? rowToBooking(rows[0]) : null;
+  }
+  const list = loadJSON(BOOK_FILE, { bookings: [] }).bookings;
+  return list.find((b) => b.id === id) || null;
+}
 // { ok:true } ou { conflict:true } si le créneau est déjà pris (contrainte UNIQUE en base)
 async function addBooking(b) {
   if (USE_SB) {
     const row = {
       id: b.id, service: b.service, service_label: b.serviceLabel, price: b.price,
-      date: b.date, date_label: b.dateLabel, time: b.time, name: b.name, phone: b.phone, created_at: b.createdAt,
+      date: b.date, date_label: b.dateLabel, time: b.time, name: b.name, phone: b.phone,
+      created_at: b.createdAt,
       deposit_paid: !!b.depositPaid, deposit_amount: b.depositAmount ?? null, paypal_order: b.paypalOrder ?? null,
     };
     const res = await sb("bookings", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(row) });
@@ -381,6 +409,80 @@ async function notifyTelegram(b) {
   } catch (e) { console.error("[telegram]", e.message); return false; }
 }
 
+// Envoie un message Telegram vers un chat_id arbitraire (le client).
+async function tgSendMessage(chatId, text) {
+  if (!TG_TOKEN) return false;
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: "Markdown" }),
+    });
+    const j = await r.json();
+    if (!j.ok) console.error("[telegram] sendMessage client:", j.description || j);
+    return !!j.ok;
+  } catch (e) { console.error("[telegram] sendMessage:", e.message); return false; }
+}
+
+// Message de confirmation envoyé AU CLIENT (depuis le webhook /start <id>).
+function buildClientTelegramText(b) {
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const depositLine = b.depositPaid ? `\n💰 *Acompte ${b.depositAmount}€ réglé* (reste ${b.price - b.depositAmount}€ sur place)` : "";
+  return (
+    `✅ *Rendez-vous confirmé, ${b.name} !*\n\n` +
+    `✂️ ${b.serviceLabel} — ${b.price}€\n` +
+    `🗓️ ${cap(b.dateLabel)} à *${b.time}*\n` +
+    `📍 9 allée François Vayva${depositLine}\n\n` +
+    `À très vite chez JOHAN Barbier ✂️`
+  );
+}
+
+/* ---------- Webhook Telegram (réception des messages du client) ---------- */
+// Enregistre le webhook auprès de Telegram (appelé au démarrage si PUBLIC_URL défini).
+async function registerTelegramWebhook() {
+  if (!TG_TOKEN || !PUBLIC_URL) return;
+  const url = `${PUBLIC_URL}/api/telegram/webhook`;
+  const body = { url };
+  if (TG_WEBHOOK_SECRET) body.secret_token = TG_WEBHOOK_SECRET;
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${TG_TOKEN}/setWebhook`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const j = await r.json();
+    console.log(`[telegram] webhook ${j.ok ? "enregistré ✓" : "échec"} → ${url}${j.description ? " (" + j.description + ")" : ""}`);
+  } catch (e) { console.error("[telegram] setWebhook:", e.message); }
+}
+
+// Traite un update Telegram entrant (message /start <booking_id>).
+async function handleTelegramUpdate(update) {
+  const msg = update.message || update.edited_message;
+  if (!msg || !msg.chat) return;
+  const chatId = msg.chat.id;
+  const text = String(msg.text || "").trim();
+
+  // /start seul → accueil générique
+  if (/^\/start$/i.test(text)) {
+    await tgSendMessage(chatId,
+      `Bonjour 👋\nJe suis le bot de *JOHAN Barbier*. Réserve ton créneau sur le site, puis clique sur « Confirmer sur Telegram » pour recevoir ta confirmation ici.`
+    );
+    return;
+  }
+  // /start <booking_id> → renvoie les détails du RDV
+  const m = text.match(/^\/start\s+(.+)$/i);
+  if (m) {
+    const bookingId = m[1].trim();
+    const b = await getBookingById(bookingId);
+    if (b) {
+      await tgSendMessage(chatId, buildClientTelegramText(b));
+    } else {
+      await tgSendMessage(chatId, "Je n'ai pas trouvé ce rendez-vous. Vérifie ton lien de confirmation.");
+    }
+    return;
+  }
+  // Tout autre message → aide
+  await tgSendMessage(chatId, "Pour recevoir ta confirmation de RDV, utilise le lien « Confirmer sur Telegram » depuis le site.");
+}
+
 function buildEmailHTML(b) {
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const dateCap = cap(b.dateLabel);
@@ -464,6 +566,178 @@ async function notifyEmail(b) {
     if (!r.ok) { console.error("[email] échec:", await r.text()); return false; }
     return true;
   } catch (e) { console.error("[email]", e.message); return false; }
+}
+
+/* ---------- notification d'ANNULATION à Johan (Telegram + e-mail) ---------- */
+// by = "client" | "admin" selon qui a déclenché l'annulation.
+async function notifyCancellation(b, by) {
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const who = by === "admin" ? "par toi (admin)" : "par le client";
+  // --- Telegram ---
+  if (TG_TOKEN && TG_CHAT) {
+    const text =
+      `❌ *Rendez-vous annulé* (${who})\n\n` +
+      `✂️ ${b.serviceLabel} — ${b.price}€\n` +
+      `🗓️ ${cap(b.dateLabel)} à *${b.time}*\n` +
+      `👤 ${b.name}\n📞 ${b.phone}`;
+    try {
+      await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: TG_CHAT, text, parse_mode: "Markdown" }),
+      });
+    } catch (e) { console.error("[telegram] annulation:", e.message); }
+  }
+  // --- E-mail (Resend) ---
+  const to = (settings.notifyEmail || EMAIL_TO || "").trim();
+  if (EMAIL_API_KEY && to) {
+    const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+    const dateCap = cap(b.dateLabel);
+    const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f1f0ed;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f0ed;padding:28px 12px;">
+  <tr><td align="center">
+    <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="width:480px;max-width:480px;background:#ffffff;border:1px solid #e7e6e2;border-radius:18px;overflow:hidden;font-family:Helvetica,Arial,sans-serif;">
+      <tr><td style="background:#18181a;padding:24px 30px;">
+        <span style="color:#ffffff;font-size:22px;font-weight:bold;letter-spacing:4px;">JOHAN</span>
+        <span style="color:#8a8a8c;font-size:11px;letter-spacing:3px;">&nbsp;&nbsp;BARBIER</span>
+      </td></tr>
+      <tr><td style="padding:30px 30px 8px;">
+        <p style="margin:0 0 6px;font-size:11px;letter-spacing:2.5px;color:#d8341f;font-weight:bold;">RÉSERVATION ANNULÉE</p>
+        <h1 style="margin:0;font-size:24px;line-height:1.2;color:#18181a;font-weight:800;">${esc(b.serviceLabel)}</h1>
+        <p style="margin:6px 0 0;font-size:14px;color:#7a7a7c;">Annulé ${who} · le créneau est de nouveau libre.</p>
+      </td></tr>
+      <tr><td style="padding:18px 30px 30px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f6f3;border:1px solid #ecebe7;border-radius:14px;">
+          <tr><td style="padding:16px 20px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+              <tr><td style="font-size:13px;color:#7a7a7c;padding:5px 0;">Jour</td><td align="right" style="font-size:15px;color:#18181a;font-weight:bold;padding:5px 0;">${esc(dateCap)}</td></tr>
+              <tr><td colspan="2" style="border-top:1px solid #ecebe7;font-size:0;line-height:0;">&nbsp;</td></tr>
+              <tr><td style="font-size:13px;color:#7a7a7c;padding:5px 0;">Heure</td><td align="right" style="font-size:22px;color:#18181a;font-weight:800;padding:5px 0;">${esc(b.time)}</td></tr>
+              <tr><td colspan="2" style="border-top:1px solid #ecebe7;font-size:0;line-height:0;">&nbsp;</td></tr>
+              <tr><td style="font-size:13px;color:#7a7a7c;padding:5px 0;">Client</td><td align="right" style="font-size:15px;color:#18181a;font-weight:bold;padding:5px 0;">${esc(b.name)}</td></tr>
+              <tr><td colspan="2" style="border-top:1px solid #ecebe7;font-size:0;line-height:0;">&nbsp;</td></tr>
+              <tr><td style="font-size:13px;color:#7a7a7c;padding:5px 0;">Téléphone</td><td align="right" style="font-size:15px;color:#18181a;padding:5px 0;"><a href="tel:${esc(b.phone)}" style="color:#18181a;">${esc(b.phone)}</a></td></tr>
+            </table>
+          </td></tr>
+        </table>
+      </td></tr>
+      <tr><td style="padding:0 30px 30px;"><p style="margin:0;font-size:12px;color:#9a9a9b;">Le créneau du ${esc(dateCap)} à ${esc(b.time)} est de nouveau disponible à la réservation.</p></td></tr>
+    </table>
+    <p style="margin:16px 0 0;font-size:11px;color:#b7b6b1;font-family:Helvetica,Arial,sans-serif;">JOHAN Barbier &middot; notification automatique</p>
+  </td></tr>
+</table>
+</body></html>`;
+    try {
+      await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: { authorization: `Bearer ${EMAIL_API_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({ from: EMAIL_FROM, to: [to], subject: `❌ RDV annulé — ${dateCap} ${b.time} (${b.name})`, html }),
+      });
+    } catch (e) { console.error("[email] annulation:", e.message); }
+  }
+}
+// Analyse le format "Nom <addr@domaine>" pour séparer le nom d'affichage de l'adresse.
+function parseFrom(str) {
+  const m = String(str).match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+  return m ? { name: m[1], email: m[2] } : { name: "JOHAN Barbier", email: String(str).trim() };
+}
+
+function buildClientEmailHTML(b) {
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const dateCap = cap(b.dateLabel);
+  const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const depositRow = b.depositPaid
+    ? `<tr><td colspan="2" style="border-top:1px solid #ecebe7;font-size:0;line-height:0;">&nbsp;</td></tr>
+       <tr><td style="font-size:13px;color:#7a7a7c;padding:6px 0;">Acompte réglé</td>
+       <td align="right" style="font-size:15px;color:#1c8a4b;font-weight:bold;padding:6px 0;">${b.depositAmount}&nbsp;€&nbsp;·&nbsp;reste ${b.price - b.depositAmount}&nbsp;€</td></tr>`
+    : "";
+  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f1f0ed;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f0ed;padding:28px 12px;">
+  <tr><td align="center">
+    <table role="presentation" width="480" cellpadding="0" cellspacing="0" style="width:480px;max-width:480px;background:#ffffff;border:1px solid #e7e6e2;border-radius:18px;overflow:hidden;font-family:Helvetica,Arial,sans-serif;">
+
+      <tr><td style="background:#18181a;padding:24px 30px;">
+        <span style="color:#ffffff;font-size:22px;font-weight:bold;letter-spacing:4px;">JOHAN</span>
+        <span style="color:#8a8a8c;font-size:11px;letter-spacing:3px;">&nbsp;&nbsp;BARBIER</span>
+      </td></tr>
+
+      <tr><td style="padding:30px 30px 8px;">
+        <p style="margin:0 0 6px;font-size:11px;letter-spacing:2.5px;color:#d8341f;font-weight:bold;">CONFIRMATION DE RENDEZ-VOUS</p>
+        <h1 style="margin:0;font-size:26px;line-height:1.2;color:#18181a;font-weight:800;">C'est noté ${esc(b.name)} !</h1>
+        <p style="margin:8px 0 0;font-size:15px;color:#6b6b6d;line-height:1.5;">Ton rendez-vous est confirmé. On se retrouve chez Johan.</p>
+      </td></tr>
+
+      <tr><td style="padding:18px 30px 4px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f6f3;border:1px solid #ecebe7;border-radius:14px;">
+          <tr><td style="padding:18px 20px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+              <tr>
+                <td style="font-size:13px;color:#7a7a7c;padding:6px 0;">Prestation</td>
+                <td align="right" style="font-size:15px;color:#18181a;font-weight:bold;padding:6px 0;">${esc(b.serviceLabel)}</td>
+              </tr>
+              <tr><td colspan="2" style="border-top:1px solid #ecebe7;font-size:0;line-height:0;">&nbsp;</td></tr>
+              <tr>
+                <td style="font-size:13px;color:#7a7a7c;padding:6px 0;">Jour</td>
+                <td align="right" style="font-size:15px;color:#18181a;font-weight:bold;padding:6px 0;">${esc(dateCap)}</td>
+              </tr>
+              <tr><td colspan="2" style="border-top:1px solid #ecebe7;font-size:0;line-height:0;">&nbsp;</td></tr>
+              <tr>
+                <td style="font-size:13px;color:#7a7a7c;padding:6px 0;">Heure</td>
+                <td align="right" style="font-size:24px;color:#18181a;font-weight:800;padding:6px 0;">${esc(b.time)}</td>
+              </tr>
+              <tr><td colspan="2" style="border-top:1px solid #ecebe7;font-size:0;line-height:0;">&nbsp;</td></tr>
+              <tr>
+                <td style="font-size:13px;color:#7a7a7c;padding:6px 0;">Tarif</td>
+                <td align="right" style="font-size:16px;color:#d8341f;font-weight:bold;padding:6px 0;">${b.price}&nbsp;€</td>
+              </tr>
+              ${depositRow}
+            </table>
+          </td></tr>
+        </table>
+      </td></tr>
+
+      <tr><td style="padding:22px 30px 8px;">
+        <p style="margin:0 0 4px;font-size:11px;letter-spacing:2.5px;color:#9a9a9b;font-weight:bold;">LE SALON</p>
+        <p style="margin:0;font-size:15px;color:#18181a;font-weight:600;">9 allée François Vayva</p>
+        <p style="margin:4px 0 0;font-size:13px;color:#7a7a7c;">Sur rendez-vous</p>
+      </td></tr>
+
+      <tr><td style="padding:18px 30px 30px;">
+        <p style="margin:0;font-size:12px;color:#9a9a9b;line-height:1.5;">Un imprévu ? Écris à Johan sur Instagram pour déplacer ton rendez-vous.</p>
+      </td></tr>
+
+      <tr><td style="padding:18px 30px;border-top:1px solid #efeee9;background:#faf9f6;">
+        <p style="margin:0;font-size:11px;color:#b7b6b1;line-height:1.5;">Cet e-mail confirme ta réservation chez JOHAN Barbier.</p>
+      </td></tr>
+
+    </table>
+    <p style="margin:16px 0 0;font-size:11px;color:#b7b6b1;font-family:Helvetica,Arial,sans-serif;">JOHAN Barbier &middot; message automatique</p>
+  </td></tr>
+</table>
+</body></html>`;
+}
+
+async function notifyClientEmail(b) {
+  if (!BREVO_READY) { console.warn("[brevo] non envoyé (clé API manquante)"); return false; }
+  const to = String(b.email || "").trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { console.warn("[brevo] adresse client invalide:", to); return false; }
+  const fromParsed = parseFrom(BREVO_FROM);
+  const html = buildClientEmailHTML(b);
+  try {
+    const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": BREVO_KEY, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        sender: { name: fromParsed.name, email: fromParsed.email },
+        to: [{ email: to }],
+        subject: `Ton RDV chez JOHAN · ${b.dateLabel} à ${b.time}`,
+        htmlContent: html,
+      }),
+    });
+    if (!r.ok) { console.error("[brevo] échec:", r.status, await r.text()); return false; }
+    return true;
+  } catch (e) { console.error("[brevo]", e.message); return false; }
 }
 
 /* ---------- auth admin (token signé, sans état) ---------- */
@@ -571,9 +845,11 @@ async function handleBook(req, res) {
   const result = await addBooking(booking);
   if (result.conflict) return json(res, 409, { ok: false, error: "creneau_pris" });
 
+  // Notifs à Johan (Telegram + e-mail). L'e-mail de confirmation client (Brevo) est
+  // désactivé par défaut (exige un domaine vérifié) — conservé en commentaire pour réactivation.
   const [tg, mail] = await Promise.all([notifyTelegram(booking), notifyEmail(booking)]);
   console.log(`[résa] ${booking.dateLabel} ${v.time} — ${v.svc.label} — ${v.name} (${v.phone})  tg:${tg} mail:${mail}`);
-  return json(res, 200, { ok: true, id: booking.id, notified: tg || mail });
+  return json(res, 200, { ok: true, id: booking.id, booking, notified: tg || mail });
 }
 
 /* ---------- acompte PayPal (public) ---------- */
@@ -636,10 +912,10 @@ async function handlePaypalCapture(req, res) {
     return json(res, 409, { ok: false, error: "creneau_pris", refunded: true });
   }
 
-  // (d) notifications
+  // (d) notifications à Johan (Telegram + e-mail).
   const [tg, mail] = await Promise.all([notifyTelegram(booking), notifyEmail(booking)]);
   console.log(`[résa+acompte] ${booking.dateLabel} ${v.time} — ${v.svc.label} — ${v.name} (${v.phone})  acompte:${deposit}€  tg:${tg} mail:${mail}`);
-  return json(res, 200, { ok: true, id: booking.id, deposit, notified: tg || mail });
+  return json(res, 200, { ok: true, id: booking.id, booking, deposit, notified: tg || mail });
 }
 
 /* ---------- admin ---------- */
@@ -669,6 +945,58 @@ function validateSettings(s) {
   return out;
 }
 
+/* ---------- webhook Telegram (public, appelé par les serveurs de Telegram) ---------- */
+async function handleTelegramWebhook(req, res) {
+  // Vérif du secret partagé (si configuré) pour s'assurer que c'est bien Telegram qui appelle.
+  if (TG_WEBHOOK_SECRET) {
+    const sent = req.headers["x-telegram-bot-api-secret-token"];
+    if (sent !== TG_WEBHOOK_SECRET) {
+      console.warn("[telegram/webhook] secret manquant/incorrect → rejet");
+      return json(res, 403, { ok: false, error: "interdit" });
+    }
+  }
+  const update = await readJSON(req);
+  // On répond 200 immédiatement à Telegram (sinon il réessaie), puis on traite en asynchrone.
+  res.writeHead(200, { "content-type": "application/json" });
+  res.end(JSON.stringify({ ok: true }));
+  if (update && typeof update === "object") {
+    handleTelegramUpdate(update).catch((e) => console.error("[telegram/webhook]", e.message));
+  }
+}
+
+/* ---------- annulation d'un RDV par le client (auto-service) ---------- */
+// Anti-brute-force simple : max 8 tentatives par IP/heure.
+const cancelAttempts = new Map(); // ip → [{ t }]
+function cancelRateOk(ip) {
+  const now = Date.now();
+  const arr = (cancelAttempts.get(ip) || []).filter((t) => now - t < 3600_000);
+  if (arr.length >= 8) { cancelAttempts.set(ip, arr); return false; }
+  arr.push(now); cancelAttempts.set(ip, arr); return true;
+}
+const normPhone = (s) => String(s || "").replace(/\D/g, "");
+
+async function handleBookingCancel(req, res) {
+  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "?").split(",")[0].trim();
+  if (!cancelRateOk(ip)) return json(res, 429, { ok: false, error: "trop_de_tentatives" });
+
+  const p = await readJSON(req);
+  if (!p || !p.id || !p.phone) return json(res, 400, { ok: false, error: "param" });
+
+  const b = await getBookingById(String(p.id));
+  if (!b) return json(res, 404, { ok: false, error: "introuvable" });
+
+  // Vérif : le n° de téléphone doit correspondre (normalisé, chiffres seulement).
+  if (normPhone(b.phone) !== normPhone(p.phone)) {
+    return json(res, 403, { ok: false, error: "non_autorise" });
+  }
+  const removed = await deleteBooking(b.id);
+  if (!removed) return json(res, 404, { ok: false, error: "introuvable" });
+  console.log(`[annulation client] ${b.dateLabel} ${b.time} — ${b.name} (${b.phone})`);
+  // Notifie Johan (Telegram + e-mail).
+  notifyCancellation(b, "client").catch((e) => console.error("[notif] annulation:", e.message));
+  return json(res, 200, { ok: true });
+}
+
 async function handleAdmin(req, res, pathname) {
   // login / logout n'exigent pas (encore) le cookie
   if (pathname === "/api/admin/login" && req.method === "POST") {
@@ -688,7 +1016,7 @@ async function handleAdmin(req, res, pathname) {
   if (pathname === "/api/admin/state" && req.method === "GET") {
     const bookings = await getBookings();
     bookings.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-    return json(res, 200, { ok: true, settings, bookings, services: SERVICES, emailReady: !!EMAIL_API_KEY, paypalReady: PP_READY, paypalLive: PP_LIVE });
+    return json(res, 200, { ok: true, settings, bookings, services: SERVICES, emailReady: !!EMAIL_API_KEY, paypalReady: PP_READY, paypalLive: PP_LIVE, clientEmailReady: BREVO_READY });
   }
   if (pathname === "/api/admin/settings" && req.method === "POST") {
     const p = await readJSON(req);
@@ -699,8 +1027,11 @@ async function handleAdmin(req, res, pathname) {
   }
   if (pathname === "/api/admin/cancel" && req.method === "POST") {
     const p = await readJSON(req);
+    // Récupère le RDV avant suppression pour pouvoir notifier Johan.
+    const b = await getBookingById(p && p.id);
     const removed = await deleteBooking(p && p.id);
     if (!removed) return json(res, 404, { ok: false, error: "introuvable" });
+    if (b) notifyCancellation(b, "admin").catch((e) => console.error("[notif] annulation admin:", e.message));
     return json(res, 200, { ok: true });
   }
   if (pathname === "/api/admin/block" && req.method === "POST") {
@@ -741,6 +1072,7 @@ const server = http.createServer(async (req, res) => {
             deposit: settings.deposit,
             paypalClientId: PP_CID, // public par conception (le secret, lui, reste serveur)
             paypalLive: PP_LIVE,
+            telegramBotUsername: TG_USERNAME, // pour construire le deep-link client côté navigateur
           },
           unavailable: unavailableMap(bookings),
         });
@@ -748,6 +1080,8 @@ const server = http.createServer(async (req, res) => {
       if (pathname === "/api/book" && req.method === "POST") return await handleBook(req, res);
       if (pathname === "/api/paypal/order" && req.method === "POST") return await handlePaypalOrder(req, res);
       if (pathname === "/api/paypal/capture" && req.method === "POST") return await handlePaypalCapture(req, res);
+      if (pathname === "/api/telegram/webhook" && req.method === "POST") return await handleTelegramWebhook(req, res);
+      if (pathname === "/api/booking/cancel" && req.method === "POST") return await handleBookingCancel(req, res);
       if (pathname.startsWith("/api/admin/")) return await handleAdmin(req, res, pathname);
       return json(res, 404, { ok: false, error: "route_inconnue" });
     } catch (e) {
@@ -766,6 +1100,11 @@ const server = http.createServer(async (req, res) => {
     console.log(`\n  JOHAN · serveur → http://localhost:${PORT}   (admin: /admin)`);
     console.log(`  Stockage : ${USE_SB ? "Supabase ✓" : "fichiers JSON locaux"} | Jours ouverts : ${Object.values(settings.schedule).filter((d) => d.open).length}/7 | Créneau : ${settings.step} min`);
     console.log(`  Telegram: ${TG_TOKEN && TG_CHAT ? "✓" : "✗"}  ·  E-mail: ${EMAIL_API_KEY && EMAIL_TO ? "✓" : "✗"}  ·  Admin: ${ADMIN_PASSWORD ? "✓" : "✗ (ADMIN_PASSWORD manquant)"}`);
-    console.log(`  PayPal: ${PP_READY ? (PP_LIVE ? "live ✓" : "sandbox ✓") : "✗ (PAYPAL_CLIENT_ID/SECRET manquants → réservation sans acompte)"}  ·  Acompte: ${settings.deposit.required ? `exigé (${settings.deposit.percent}%)` : "désactivé"}\n`);
+    console.log(`  PayPal: ${PP_READY ? (PP_LIVE ? "live ✓" : "sandbox ✓") : "✗ (PAYPAL_CLIENT_ID/SECRET manquants → réservation sans acompte)"}  ·  Acompte: ${settings.deposit.required ? `exigé (${settings.deposit.percent}%)` : "désactivé"}`);
+    console.log(`  E-mail client (Brevo): ${BREVO_READY ? "✓" : "✗ (BREVO_API_KEY manquante)"}${BREVO_READY ? "" : " → pas d'e-mail de confirmation client"}`);
+    console.log(`  Confirmation client Telegram: ${TG_USERNAME ? `@${TG_USERNAME} ✓` : "✗ (TELEGRAM_BOT_USERNAME manquant)"}`);
+    // Enregistre le webhook Telegram si une URL publique est configurée (prod). Vide en local.
+    if (PUBLIC_URL) registerTelegramWebhook();
+    else console.log(`  Webhook Telegram: ✗ (PUBLIC_URL vide → webhook non enregistré, mode local)\n`);
   });
 })();

@@ -12,6 +12,7 @@ node_modules/
 .agents/
 skills-lock.json
 .claude/
+.zcode/
 
 # Fichiers média sources (les versions web optimisées sont dans assets/)
 0A2EB785-2DBA-4CF3-98C3-B4478438F51F.mov

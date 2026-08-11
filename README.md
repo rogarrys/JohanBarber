@@ -6,9 +6,11 @@ Coupe **15 €**, Coupe + Barbe **20 €**, horaires **11h – 20h**, sur rendez
 Quand un client réserve :
 1. la réservation est **enregistrée sur le serveur** (fichier `data/bookings.json`) ;
 2. le créneau devient **indisponible pour tout le monde** (planning partagé) ;
-3. **Johan reçoit la demande sur Telegram** (prestation, date, heure, prénom, téléphone).
+3. **Johan reçoit la demande sur Telegram** (prestation, date, heure, prénom, téléphone) ;
+4. le client a un **popup de confirmation** puis peut **gérer ses RDV** (annuler/modifier) — ses rendez-vous sont mémorisés sur son appareil et réaffichés à sa prochaine visite.
 
 Optionnel : si l'**acompte PayPal** est activé (voir plus bas), le client règle un acompte en ligne pour bloquer le rendez-vous, et le solde est payé sur place.
+Le client peut aussi recevoir une **confirmation sur Telegram** en 1 clic après sa réservation (voir plus bas).
 
 ---
 
@@ -79,6 +81,58 @@ En plus de Telegram, tu peux recevoir chaque réservation par **e-mail** :
 
 ---
 
+## 🗂️ Gestion des RDV côté client (local)
+
+Chaque client gère ses propres rendez-vous **depuis son navigateur** (stockage `localStorage`) — pas besoin de compte ni de mot de passe.
+
+- **À la réservation** : un **popup de confirmation** s'ouvre (récap + bouton « Gérer mes réservations » + bouton Telegram + ajout au calendrier).
+- **Au retour sur le site** : un **bandeau « Tes prochains rendez-vous »** s'affiche en haut de page, avec un bouton **« Gérer »** par RDV.
+- **Gérer** = **annuler** (en confirmant avec le n° de téléphone associé au RDV) ou **modifier** (annule l'ancien + redirige vers le formulaire pour reprendre un créneau).
+
+> ⚠️ Les RDV sont stockés **localement sur l'appareil** du client. S'il change de téléphone ou vide son navigateur, il perd sa liste (mais le RDV reste côté serveur et Johan le voit dans l'admin). C'est le compromis d'un système sans compte.
+
+### Sécurité de l'annulation
+L'annulation publique (`POST /api/booking/cancel`) exige le **numéro de téléphone** du RDV : le serveur compare avant de supprimer. Un rate-limit (max 8 tentatives/IP/heure) protège contre le brute-force. Sans le bon numéro → `403 non_autorise`.
+
+---
+
+## 📱 Confirmation du RDV au CLIENT via Telegram
+
+Pour que le client reçoive une confirmation de son rendez-vous sans avoir besoin d'un domaine mail (qui serait payant), on utilise le **bot Telegram** déjà en place.
+
+### Comment ça marche
+1. Le client réserve sur le site (prénom + téléphone).
+2. Sur l'écran de confirmation, un bouton **« 📱 Confirmer sur Telegram »** apparaît.
+3. Le client clique → Telegram s'ouvre sur le bot avec `/start <id_réservation>`.
+4. Le bot lui **renvoie automatiquement** les détails (prestation, jour, heure, prix, adresse du salon).
+
+⚠️ Le client doit avoir Telegram installé. Pour les autres, le bouton reste visible mais n'ouvre rien (rien ne casse).
+
+### Mise en place
+1. Récupère le **@username** de ton bot (celui créé via [@BotFather](https://t.me/BotFather)). Tu peux l'obtenir en m'envoyant `/getMe` ou en regardant dans BotFather → *My Bots*.
+2. **Dans `.env` :**
+   ```
+   TELEGRAM_BOT_USERNAME=Johan_Barber_bot    # sans le @
+   PUBLIC_URL=https://johanbarber.onrender.com  # URL publique du site (prod)
+   TELEGRAM_WEBHOOK_SECRET=                    # optionnel : chaîne aléatoire pour sécuriser
+   ```
+3. **Relance** `npm start`. Au démarrage, la ligne `Confirmation client Telegram: @Johan_Barber_bot ✓` confirme, et le webhook s'enregistre auprès de Telegram.
+
+### Test (en production uniquement)
+> En local, Telegram ne peut pas appeler `localhost`, donc le webhook ne reçoit pas les messages. Le bouton s'affiche mais la réponse auto du bot ne se déclenche qu'en prod.
+
+En prod : réserve sur le site → clique le bouton Telegram depuis un vrai Telegram → le bot répond avec les détails du RDV.
+
+---
+
+## 📩 E-mail de confirmation au CLIENT (Brevo, optionnel)
+
+> ⚠️ **La confirmation Telegram (ci-dessus) est la méthode recommandée et gratuite.** L'e-mail via Brevo est gardé en option, mais il exige un **domaine vérifié** (DNS SPF/DKIM) pour livrer vers Gmail/Yahoo — sinon les e-mails sont jetés silencieusement par les filtres anti-spam.
+
+Si tu veux aussi l'e-mail : crée un compte [Brevo](https://www.brevo.com) (300 e-mails/jour gratuits), authentifie un domaine que tu possèdes, puis renseigne `BREVO_API_KEY` + `CLIENT_FROM` dans `.env`. Sans domaine authentifié, l'envoi échoue silencieusement sans casser la réservation.
+
+---
+
 ## 🗄️ Base de données (Supabase)
 
 Les réservations et les réglages sont enregistrés dans **Supabase** (base PostgreSQL), donc **rien n'est perdu** quand l'hébergeur redémarre (Render efface son disque, pas Supabase).
@@ -132,7 +186,7 @@ Tu peux exiger un **acompte en ligne** (par défaut la moitié du prix) au momen
 
 Le site a besoin d'un serveur Node qui tourne en permanence. Options gratuites/simples :
 
-- **Render.com** ou **Railway.app** : crée un service Node, connecte le dépôt GitHub, commande de démarrage `npm start`, et ajoute les variables d'environnement dans leurs réglages (pas le fichier `.env` là-bas) : `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ADMIN_PASSWORD`, `SUPABASE_URL`, `SUPABASE_KEY`, et (optionnel) `EMAIL_API_KEY` + `EMAIL_TO`, ainsi que `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_ENV=live`.
+- **Render.com** ou **Railway.app** : crée un service Node, connecte le dépôt GitHub, commande de démarrage `npm start`, et ajoute les variables d'environnement dans leurs réglages (pas le fichier `.env` là-bas) : `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_BOT_USERNAME`, `PUBLIC_URL` (l'URL Render https://…onrender.com), `ADMIN_PASSWORD`, `SUPABASE_URL`, `SUPABASE_KEY`, et (optionnel) `EMAIL_API_KEY` + `EMAIL_TO`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_ENV=live`, `BREVO_API_KEY` + `CLIENT_FROM`.
   > Grâce à Supabase, les réservations et réglages **sont conservés** même après un redéploiement.
 - **Un petit VPS** : `npm start` derrière un reverse-proxy (nginx) ou avec `pm2`.
 

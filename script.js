@@ -33,6 +33,7 @@ let cfg = {
   unavailable: {},
   deposit: { required: false, percent: 50 },  // acompte PayPal (activé par l'admin)
   paypalClientId: "",                          // renseigné par /api/config si PayPal est configuré
+  telegramBotUsername: "",                     // @username du bot (deep-link confirmation client)
 };
 
 /* ---------- petits utilitaires ---------- */
@@ -175,6 +176,7 @@ async function fetchConfig() {
         cfg.closedDates = Array.isArray(data.config.closedDates) ? data.config.closedDates : [];
         if (data.config.deposit) cfg.deposit = data.config.deposit;
         cfg.paypalClientId = data.config.paypalClientId || "";
+        cfg.telegramBotUsername = data.config.telegramBotUsername || "";
       }
       cfg.unavailable = data.unavailable || {};
     }
@@ -203,6 +205,127 @@ function addBooking(date, time) {
   if (!b[date]) b[date] = [];
   if (!b[date].includes(time)) b[date].push(time);
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(b)); } catch {}
+}
+
+/* ============================================================
+   4bis. "MES RENDEZ-VOUS" (stockage local complet côté client)
+   Stocké séparément du STORAGE_KEY (créneaux pris) : ici on garde les
+   objets RDV complets pour que le client puisse les gérer/annuler.
+   ============================================================ */
+const MY_BOOKINGS_KEY = "johan_mine_v1";
+function getMyBookings() {
+  try { const a = JSON.parse(localStorage.getItem(MY_BOOKINGS_KEY)); return Array.isArray(a) ? a : []; }
+  catch { return []; }
+}
+function saveMyBookings(list) {
+  try { localStorage.setItem(MY_BOOKINGS_KEY, JSON.stringify(list)); } catch {}
+}
+function addMyBooking(b) {
+  const list = getMyBookings();
+  // évite les doublons (même id)
+  if (!list.some((x) => x.id === b.id)) list.push(b);
+  saveMyBookings(list);
+}
+function removeMyBooking(id) {
+  saveMyBookings(getMyBookings().filter((x) => x.id !== id));
+}
+// RDV à venir (date/heure >= maintenant), triés chronologiquement.
+function upcomingMyBookings() {
+  const now = new Date();
+  return getMyBookings()
+    .filter((b) => {
+      const [h, m] = b.time.split(":").map(Number);
+      const dt = new Date(b.date + "T00:00:00"); dt.setHours(h, m, 0, 0);
+      return dt >= now;
+    })
+    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+}
+
+/* ---- rendu du bandeau "Mes rendez-vous" ---- */
+function renderMyBookingsBar() {
+  const bar = $("#my-bookings-bar");
+  const list = $("#myb-list");
+  if (!bar || !list) return;
+  const upcoming = upcomingMyBookings();
+  if (!upcoming.length || bar.dataset.collapsed === "1") { bar.hidden = true; return; }
+  bar.hidden = false;
+  list.innerHTML = "";
+  upcoming.forEach((b) => {
+    const cap = b.dateLabel.charAt(0).toUpperCase() + b.dateLabel.slice(1);
+    const card = document.createElement("div");
+    card.className = "myb-card";
+    card.innerHTML =
+      `<div class="myb-card__when"><b>${b.time}</b><br>${cap}</div>` +
+      `<div class="myb-card__svc">${b.serviceLabel} · ${b.price}€</div>`;
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "myb-card__btn"; btn.textContent = "Gérer";
+    btn.addEventListener("click", () => openManageModal(b));
+    card.appendChild(btn);
+    list.appendChild(card);
+  });
+}
+
+/* ---- modals : confirmation + gestion ---- */
+let lastBookingForICS = null;  // pour le bouton "ajouter au calendrier" du modal
+
+function openModal(id) { const m = $(id); if (m) { m.hidden = false; document.body.style.overflow = "hidden"; } }
+function closeModal(id) { const m = $(id); if (m) { m.hidden = true; document.body.style.overflow = ""; } }
+
+// Popup de confirmation après réservation réussie.
+function showConfirmModal(booking, viaServer) {
+  lastBookingForICS = booking;
+  const cap = booking.dateLabel.charAt(0).toUpperCase() + booking.dateLabel.slice(1);
+  const depositLine = booking.depositPaid
+    ? `<br><span style="color:#1c8a4b;font-weight:600">Acompte ${booking.depositAmount}€ réglé · reste ${booking.price - booking.depositAmount}€ sur place</span>`
+    : "";
+  $("#bm-recap").innerHTML = `<b>${booking.serviceLabel}</b> · ${booking.price}€<br>${cap} à <b>${booking.time}</b>${depositLine}`;
+
+  // Bouton Telegram (si configuré)
+  const tgWrap = $("#bm-tg-wrap");
+  const tg = $("#bm-tg");
+  if (viaServer && cfg.telegramBotUsername) {
+    tg.href = `https://t.me/${cfg.telegramBotUsername}?start=${encodeURIComponent(booking.id)}`;
+    tgWrap.style.display = "";
+  } else {
+    tgWrap.style.display = "none";
+  }
+
+  // Note adaptée
+  $("#bm-note").textContent = viaServer
+    ? "Ta demande est partie chez Johan, il te confirme rapidement."
+    : "Serveur indisponible : envoie le récap à Johan sur Instagram.";
+
+  openModal("#booking-modal");
+}
+
+// Modal de gestion (annuler / modifier) d'un RDV.
+let manageTarget = null;  // RDV en cours de gestion
+function openManageModal(b) {
+  manageTarget = b;
+  const cap = b.dateLabel.charAt(0).toUpperCase() + b.dateLabel.slice(1);
+  $("#mm-recap").innerHTML = `<b>${b.serviceLabel}</b> · ${b.price}€<br>${cap} à <b>${b.time}</b>`;
+  $("#mm-cancel-form").hidden = true;
+  $("#mm-cancel-error").textContent = "";
+  $("#mm-phone").value = "";
+  openModal("#manage-modal");
+}
+
+// Annulation : vérif par n° de tél côté serveur.
+async function doCancelBooking(id, phone) {
+  const errEl = $("#mm-cancel-error");
+  errEl.textContent = "";
+  try {
+    const res = await fetch("/api/booking/cancel", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id, phone }),
+    });
+    const data = await res.json().catch(() => null);
+    if (res.status === 403) { errEl.textContent = "Ce numéro ne correspond pas au rendez-vous."; return false; }
+    if (res.status === 404) { errEl.textContent = "Rendez-vous introuvable (déjà annulé ?)."; }
+    if (res.status === 429) { errEl.textContent = "Trop de tentatives. Réessaie plus tard."; return false; }
+    if (!res.ok || !data || !data.ok) { errEl.textContent = "Échec de l'annulation. Réessaie."; return false; }
+    return true;
+  } catch { errEl.textContent = "Réseau indisponible. Réessaie."; return false; }
 }
 
 /* ============================================================
@@ -368,6 +491,7 @@ function updateSummary() {
 
   const name = $("#cust-name").value.trim();
   const phone = $("#cust-phone").value.trim();
+  // E-mail facultatif : seul nom + téléphone sont obligatoires pour réserver.
   const ready = !!(state.service && state.date && state.time && name.length >= 2 && validPhone(phone));
   submit.disabled = !ready;
   // Libellé adapté : acompte si paiement requis, confirmation sinon.
@@ -437,6 +561,7 @@ async function submitBooking(name, phone) {
 
   // 1) on tente le serveur (notifie Johan via Telegram + enregistre la résa)
   let viaServer = false;
+  let serverBooking = null;
   try {
     const res = await fetch("/api/book", {
       method: "POST",
@@ -451,7 +576,7 @@ async function submitBooking(name, phone) {
       return;
     }
     const data = await res.json().catch(() => null);
-    if (res.ok && data && data.ok) viaServer = true;
+    if (res.ok && data && data.ok) { viaServer = true; serverBooking = data.booking || { id: data.id, service: state.service, serviceLabel: s.label, price: s.price, date: state.date, dateLabel, time: state.time, name, phone, depositPaid: false }; }
     else throw new Error("réponse serveur invalide");
   } catch {
     viaServer = false; // serveur indisponible → repli Instagram
@@ -460,10 +585,17 @@ async function submitBooking(name, phone) {
   addBooking(state.date, state.time);
   buildICS(s, d, dateLabel, name);
 
+  // Enregistre le RDV côté client (store local "Mes rendez-vous").
+  if (serverBooking) addMyBooking(serverBooking);
+
   if (viaServer) {
-    showSuccess(s, dateLabel, true);
+    showConfirmModal(serverBooking, true);
+    renderMyBookingsBar();
     showToast("Demande envoyée à Johan.");
   } else {
+    // Repli serveur coupé : on stocke quand même un RDV local et on invite à Instagram.
+    const localB = { id: `${state.date}-${state.time}-local-${Date.now()}`, service: state.service, serviceLabel: s.label, price: s.price, date: state.date, dateLabel, time: state.time, name, phone, depositPaid: false };
+    addMyBooking(localB);
     const message =
       `Bonjour ${CONFIG.name},\n` +
       `Je souhaite réserver :\n` +
@@ -473,7 +605,8 @@ async function submitBooking(name, phone) {
       `- Tél : ${phone}\n` +
       `Merci !`;
     copyToClipboard(message);
-    showSuccess(s, dateLabel, false);
+    showConfirmModal(localB, false);
+    renderMyBookingsBar();
     showToast("Récap copié, colle-le dans ton DM Instagram.");
   }
   submit.textContent = submitLabel;
@@ -548,7 +681,10 @@ async function showPaymentStep(name, phone) {
       }
       addBooking(state.date, state.time);
       buildICS(s, d, dateLabel, name);
-      showSuccess(s, dateLabel, true, deposit);
+      const booking = data.booking || { id: data.id, service: state.service, serviceLabel: s.label, price: s.price, date: state.date, dateLabel, time: state.time, name, phone, depositPaid: true, depositAmount: deposit };
+      addMyBooking(booking);
+      renderMyBookingsBar();
+      showConfirmModal(booking, true);
       showToast("Acompte réglé, rendez-vous confirmé ✓");
     },
     onCancel: () => { $("#pay-error").textContent = "Paiement annulé. Tu peux recommencer."; },
@@ -593,30 +729,7 @@ function backFromPayment() {
   $("#reserver").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-function showSuccess(s, dateLabel, viaServer, depositPaid) {
-  $("#booking-form").hidden = true;
-  const pay = $("#booking-pay"); if (pay) pay.hidden = true;
-  const box = $("#booking-success");
-  box.hidden = false;
-  const depositLine = depositPaid
-    ? `<br><span class="success__deposit">Acompte ${depositPaid}€ réglé · reste ${s.price - depositPaid}€ sur place</span>`
-    : "";
-  $("#success-recap").innerHTML =
-    `<b>${s.label}</b> · ${s.price}€<br>${dateLabel} à <b>${state.time}</b>${depositLine}`;
-
-  const ig = $("#success-ig");
-  const note = $("#success-note");
-  if (viaServer) {
-    if (ig) ig.style.display = "none";
-    if (note) note.textContent = depositPaid
-      ? "Ton acompte est réglé, le rendez-vous est bloqué. Le solde se règle sur place."
-      : "Ta demande est partie chez Johan, il te confirme rapidement.";
-  } else {
-    if (ig) ig.style.display = "";
-    if (note) note.textContent = "Dernière étape : envoie-moi le récap sur Instagram pour que je valide. Le message est déjà copié.";
-  }
-  box.scrollIntoView({ behavior: "smooth", block: "center" });
-}
+// (l'ancien showSuccess est remplacé par showConfirmModal — popup #booking-modal)
 
 let icsURL = null;
 function buildICS(s, dateObj, dateLabel, name) {
@@ -665,7 +778,6 @@ function resetBooking() {
   buildServiceChips();
   buildSlots();
   updateSummary();
-  $("#booking-success").hidden = true;
   $("#booking-form").hidden = false;
   $("#reserver").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -788,18 +900,86 @@ function init() {
   renderBooking();
   fetchConfig().then(renderBooking);
 
+  // Bandeau "Mes rendez-vous" au chargement (depuis le localStorage du client).
+  renderMyBookingsBar();
+
   $("#cust-name").addEventListener("input", updateSummary);
   $("#cust-phone").addEventListener("input", updateSummary);
   $("#booking-submit").addEventListener("click", handleSubmit);
-  $("#success-reset").addEventListener("click", resetBooking);
   const payBack = $("#pay-back"); if (payBack) payBack.addEventListener("click", backFromPayment);
-  $("#success-ics").addEventListener("click", () => {
+
+  // ---- Modals : fermeture (clic backdrop, touche Échap, boutons data-close) ----
+  document.addEventListener("click", (e) => {
+    if (e.target.matches("[data-close]")) { closeModal("#booking-modal"); }
+    if (e.target.matches("[data-mclose]")) { closeModal("#manage-modal"); }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("#booking-modal").hidden) closeModal("#booking-modal");
+    if ($("#manage-modal") && !$("#manage-modal").hidden) closeModal("#manage-modal");
+  });
+
+  // ---- Boutons du modal de confirmation ----
+  $("#bm-manage").addEventListener("click", () => {
+    closeModal("#booking-modal");
+    if (lastBookingForICS) {
+      renderMyBookingsBar();
+      openManageModal(lastBookingForICS);
+    }
+  });
+  $("#bm-ics").addEventListener("click", () => {
     if (!icsURL) return;
     const a = document.createElement("a");
     a.href = icsURL;
     a.download = "rdv-johan.ics";
     document.body.appendChild(a); a.click(); a.remove();
     showToast("Rendez-vous ajouté au calendrier.");
+  });
+
+  // ---- Boutons du modal de gestion (annuler / modifier) ----
+  $("#mm-cancel").addEventListener("click", () => {
+    $("#mm-cancel-form").hidden = false;
+    $("#mm-phone").focus();
+  });
+  $("#mm-modify").addEventListener("click", async () => {
+    if (!manageTarget) return;
+    // « Modifier » = on annule l'ancien (avec son tél local) puis on scroll vers le formulaire.
+    // On ne demande pas le tél ici car on a déjà le RDV local ; l'annulation serveur utilise le tél stocké.
+    const ok = await doCancelBooking(manageTarget.id, manageTarget.phone);
+    if (ok) {
+      removeMyBooking(manageTarget.id);
+      renderMyBookingsBar();
+      closeModal("#manage-modal");
+      showToast("Ancien RDV annulé. Choisis un nouveau créneau.");
+      resetBooking();
+    } else {
+      // Si l'annulation serveur échoue (ex: déjà supprimé), on retire quand même localement.
+      removeMyBooking(manageTarget.id);
+      renderMyBookingsBar();
+      closeModal("#manage-modal");
+      showToast("RDV local retiré. Choisis un nouveau créneau.");
+      resetBooking();
+    }
+  });
+  $("#mm-cancel-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!manageTarget) return;
+    const phone = $("#mm-phone").value.trim();
+    if (!validPhone(phone)) { $("#mm-cancel-error").textContent = "Numéro invalide."; return; }
+    const ok = await doCancelBooking(manageTarget.id, phone);
+    if (ok) {
+      removeMyBooking(manageTarget.id);
+      renderMyBookingsBar();
+      closeModal("#manage-modal");
+      showToast("Rendez-vous annulé.");
+    }
+  });
+
+  // ---- Bouton "Masquer" du bandeau ----
+  const collapse = $("#myb-collapse");
+  if (collapse) collapse.addEventListener("click", () => {
+    $("#my-bookings-bar").dataset.collapsed = "1";
+    renderMyBookingsBar();
   });
 }
 

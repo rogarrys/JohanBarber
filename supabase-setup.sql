@@ -15,6 +15,7 @@ create table if not exists public.bookings (
   time         text not null,
   name         text,
   phone        text,
+  client_email text,                       -- e-mail du client (confirmation par MailerSend)
   created_at   timestamptz default now(),
   -- Acompte PayPal (depuis l'acompte obligatoire)
   deposit_paid   boolean default false,  -- true si l'acompte a été réglé
@@ -23,9 +24,10 @@ create table if not exists public.bookings (
   unique (date, time)
 );
 
--- 🔄 Mise à jour : si la table existait déjà, ajoute les colonnes d'acompte
+-- 🔄 Mises à jour : si la table existait déjà, ajoute les colonnes manquantes
 -- (sans écraser les données). À exécuter une fois dans le SQL Editor.
 alter table public.bookings
+  add column if not exists client_email   text,
   add column if not exists deposit_paid   boolean default false,
   add column if not exists deposit_amount int,
   add column if not exists paypal_order   text;

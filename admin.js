@@ -227,10 +227,14 @@ function renderBookings() {
     const paidBadge = b.depositPaid
       ? `<span class="brow__paid" title="Acompte réglé · reste ${b.price - b.depositAmount}€ sur place">Acompte ${b.depositAmount}€ ✓</span>`
       : "";
+    const emailLine = b.email
+      ? `<span class="meta"><a href="mailto:${esc(b.email)}">${esc(b.email)}</a></span>`
+      : "";
     row.innerHTML =
       `<div class="brow__when"><b>${b.time}</b><br>${labelDate(b.date)}</div>` +
       `<div class="brow__who"><span class="name">${esc(b.name)}</span>` +
       `<span class="meta"><a href="tel:${esc(b.phone)}">${esc(b.phone)}</a></span>` +
+      `${emailLine}` +
       `<span class="brow__svc">${esc(b.serviceLabel)} · ${b.price}€</span>${paidBadge}</div>`;
     const btn = document.createElement("button");
     btn.className = "brow__cancel"; btn.textContent = "Annuler";
