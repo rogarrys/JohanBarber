@@ -232,13 +232,16 @@ function removeMyBooking(id) {
 // RDV à venir (date/heure >= maintenant), triés chronologiquement.
 function upcomingMyBookings() {
   const now = new Date();
-  return getMyBookings()
+  const all = getMyBookings();
+  const upcoming = all
     .filter((b) => {
       const [h, m] = b.time.split(":").map(Number);
       const dt = new Date(b.date + "T00:00:00"); dt.setHours(h, m, 0, 0);
       return dt >= now;
     })
     .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  if (upcoming.length !== all.length) saveMyBookings(upcoming);
+  return upcoming;
 }
 
 /* ---- rendu du bandeau "Mes rendez-vous" ---- */

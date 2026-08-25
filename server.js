@@ -187,6 +187,60 @@ async function deleteBooking(id) {
   return s.bookings.length < before;
 }
 
+/* ---------- purge des RDV passés ----------
+   Render s'endort sans trafic : pas de cron fiable. On nettoie donc
+   au réveil du serveur et dès qu'un client charge le site (/api/config).
+   Un RDV est passé une fois l'heure de fin atteinte (début + durée),
+   fuseau Europe/Paris — pas de notif d'annulation (le client est venu). */
+function parisStamp() {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Paris",
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hour12: false,
+    }).formatToParts(new Date()).map((p) => [p.type, p.value])
+  );
+  let hour = Number(parts.hour);
+  if (hour === 24) hour = 0;
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, minutes: hour * 60 + Number(parts.minute) };
+}
+function bookingIsPast(b, now) {
+  if (!b || !/^\d{4}-\d{2}-\d{2}$/.test(b.date) || !/^\d{2}:\d{2}$/.test(b.time)) return false;
+  if (b.date < now.date) return true;
+  if (b.date > now.date) return false;
+  const [h, m] = b.time.split(":").map(Number);
+  const duration = (SERVICES[b.service] && SERVICES[b.service].minutes) || 45;
+  return h * 60 + m + duration <= now.minutes;
+}
+
+let purgeInFlight = null;
+let lastPurgeAt = 0;
+const PURGE_MIN_INTERVAL_MS = 30_000;
+
+async function purgePastBookings() {
+  if (purgeInFlight) return purgeInFlight;
+  if (lastPurgeAt && Date.now() - lastPurgeAt < PURGE_MIN_INTERVAL_MS) return;
+  purgeInFlight = (async () => {
+    try {
+      const now = parisStamp();
+      const bookings = await getBookings();
+      const past = bookings.filter((b) => bookingIsPast(b, now));
+      if (!past.length) { lastPurgeAt = Date.now(); return; }
+      let n = 0;
+      for (const b of past) {
+        if (await deleteBooking(b.id)) n++;
+      }
+      lastPurgeAt = Date.now();
+      if (n) console.log(`[purge] ${n} rendez-vous passé${n > 1 ? "s" : ""} supprimé${n > 1 ? "s" : ""}`);
+    } catch (e) {
+      console.error("[purge]", e.message);
+    } finally {
+      purgeInFlight = null;
+    }
+  })();
+  return purgeInFlight;
+}
+
 // --- réglages ---
 async function loadSettingsRaw() {
   if (USE_SB) {
@@ -1014,6 +1068,7 @@ async function handleAdmin(req, res, pathname) {
   if (!isAdmin(req)) return json(res, 401, { ok: false, error: "non_authentifie" });
 
   if (pathname === "/api/admin/state" && req.method === "GET") {
+    await purgePastBookings();
     const bookings = await getBookings();
     bookings.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     return json(res, 200, { ok: true, settings, bookings, services: SERVICES, emailReady: !!EMAIL_API_KEY, paypalReady: PP_READY, paypalLive: PP_LIVE, clientEmailReady: BREVO_READY });
@@ -1064,6 +1119,7 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       if (pathname === "/api/config" && req.method === "GET") {
+        await purgePastBookings();
         const bookings = await getBookings();
         return json(res, 200, {
           ok: true,
@@ -1096,6 +1152,7 @@ const server = http.createServer(async (req, res) => {
 // Charge les réglages depuis la base (ou les fichiers) AVANT d'accepter des requêtes
 (async () => {
   settings = normalizeSettings(await loadSettingsRaw());
+  await purgePastBookings();
   server.listen(PORT, () => {
     console.log(`\n  JOHAN · serveur → http://localhost:${PORT}   (admin: /admin)`);
     console.log(`  Stockage : ${USE_SB ? "Supabase ✓" : "fichiers JSON locaux"} | Jours ouverts : ${Object.values(settings.schedule).filter((d) => d.open).length}/7 | Créneau : ${settings.step} min`);
