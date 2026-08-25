@@ -216,14 +216,21 @@ function chip(label, onRemove) {
   return li;
 }
 
+function isPastBooking(b) {
+  const time = String(b.time || "").match(/(\d{1,2}):(\d{2})/);
+  if (!b.date || !time) return false;
+  const hh = String(time[1]).padStart(2, "0");
+  const start = new Date(`${b.date}T${hh}:${time[2]}:00`);
+  return Number.isFinite(start.getTime()) && start.getTime() <= Date.now();
+}
+
 function renderBookings() {
   const wrap = $("#bookings"); wrap.innerHTML = "";
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  $("#count").textContent = data.bookings.length ? `(${data.bookings.length})` : "";
-  data.bookings.forEach((b) => {
-    const past = new Date(b.date + "T00:00:00") < today;
+  const list = (data.bookings || []).filter((b) => !isPastBooking(b));
+  $("#count").textContent = list.length ? `(${list.length})` : "";
+  list.forEach((b) => {
     const row = document.createElement("div");
-    row.className = "brow" + (past ? " is-past" : "");
+    row.className = "brow";
     const paidBadge = b.depositPaid
       ? `<span class="brow__paid" title="Acompte réglé · reste ${b.price - b.depositAmount}€ sur place">Acompte ${b.depositAmount}€ ✓</span>`
       : "";
@@ -333,3 +340,13 @@ $("#add-block").addEventListener("click", addBlock);
 $("#block-date").addEventListener("change", updateBlockTimes);
 
 load();
+setInterval(() => {
+  if ($("#panel") && !$("#panel").hidden) {
+    api("/api/admin/state").then(({ status, json }) => {
+      if (status === 200 && json && json.ok) {
+        data.bookings = json.bookings;
+        renderBookings();
+      }
+    });
+  }
+}, 60_000);
