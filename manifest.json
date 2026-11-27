@@ -1,0 +1,14 @@
+{
+  "name": "Johan — Barbier",
+  "short_name": "Johan",
+  "description": "Coupe & barbe sur rendez-vous. Réserve ton créneau en ligne.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c0b09",
+  "theme_color": "#0c0b09",
+  "lang": "fr",
+  "icons": [
+    { "src": "/assets/v2/icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/assets/v2/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>TON AVIS · Johan Barbier</title>
+  <meta name="description" content="Laisse ton avis sur ta coupe chez Johan. 30 secondes, 5 étoiles, et c'est parti." />
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#0c0b09" />
+
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230c0b09'/%3E%3Ctext x='16' y='22' font-family='Georgia,serif' font-size='17' font-weight='700' fill='%23efe9dd' text-anchor='middle'%3EJ%3C/text%3E%3C/svg%3E" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@1&family=Geist:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="apple-touch-icon" href="assets/v2/icon-180.png" />
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <main class="page-avis">
+    <!-- ====== FORMULAIRE ====== -->
+    <section class="avis" id="avis-form">
+      <p class="avis__brand"><span aria-hidden="true">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+      </span>JOHAN · Barbier</p>
+
+      <h1 class="avis__title">Ta coupe t'a plu ?<br /><em>Dis-le.</em></h1>
+      <p class="avis__sub">30 secondes, 5 étoiles — ton avis aide le prochain client à choisir.</p>
+
+      <div class="avis__stars" id="avis-stars" role="radiogroup" aria-label="Ta note de 1 à 5 étoiles">
+        <button type="button" class="avis__star" data-v="1" role="radio" aria-checked="false" aria-label="1 étoile — pas terrible">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"/></svg>
+        </button>
+        <button type="button" class="avis__star" data-v="2" role="radio" aria-checked="false" aria-label="2 étoiles — moyen">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"/></svg>
+        </button>
+        <button type="button" class="avis__star" data-v="3" role="radio" aria-checked="false" aria-label="3 étoiles — correct">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"/></svg>
+        </button>
+        <button type="button" class="avis__star" data-v="4" role="radio" aria-checked="false" aria-label="4 étoiles — très bien">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"/></svg>
+        </button>
+        <button type="button" class="avis__star" data-v="5" role="radio" aria-checked="false" aria-label="5 étoiles — parfait">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"/></svg>
+        </button>
+      </div>
+      <p class="avis__star-label" id="avis-star-label"></p>
+
+      <form id="avis-form-el" novalidate>
+        <div class="field">
+          <label for="avis-name">Ton prénom</label>
+          <input type="text" id="avis-name" name="name" autocomplete="given-name" autocapitalize="words" enterkeyhint="next" placeholder="Ex. Karim" maxlength="40" />
+        </div>
+        <div class="field">
+          <label for="avis-comment">Ton avis <span style="color:var(--muted-2)">(facultatif)</span></label>
+          <textarea id="avis-comment" name="comment" placeholder="Le fade, l'ambiance, l'accueil… dis ce que tu veux." maxlength="600"></textarea>
+        </div>
+        <p class="avis__error" id="avis-error" role="alert"></p>
+        <button type="submit" class="btn btn--primary btn--lg avis__submit" id="avis-submit" disabled>Envoyer mon avis</button>
+      </form>
+    </section>
+
+    <!-- ====== MERCI ====== -->
+    <section class="avis avis__done" id="avis-done" hidden>
+      <div class="avis__done-check" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+      </div>
+      <h2>Merci !</h2>
+      <p>Ton avis est enregistré. À la prochaine coupe.</p>
+      <a href="/" class="btn btn--ghost">Retour au site</a>
+    </section>
+  </main>
+
+  <script src="avis.js"></script>
+</body>
+</html>

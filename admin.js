@@ -56,6 +56,7 @@ async function load() {
   if (json && json.ok) {
     data = { settings: json.settings, bookings: json.bookings, services: json.services, emailReady: json.emailReady, paypalReady: json.paypalReady, paypalLive: json.paypalLive };
     show("panel"); render();
+    loadReviews();
   } else { show("login"); }
 }
 
@@ -312,13 +313,90 @@ async function cancelBooking(id) {
   if (json && json.ok) { await load(); toast("Rendez-vous annulé"); }
 }
 
+/* ---------- avis clients ---------- */
+const STAR = (on) => `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" class="${on ? "rev-star-on" : "rev-star-off"}"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5L2.5 9.5l6.6-.9z"/></svg>`;
+const starsRow = (n) => Array.from({ length: 5 }, (_, i) => STAR(i < n)).join("");
+
+async function loadReviews() {
+  const { json } = await api("/api/admin/reviews");
+  const wrap = $("#reviews");
+  const countEl = $("#reviews-count");
+  const emptyNote = $("#reviews-empty-note");
+  if (!json || !json.ok) return;
+  const { reviews = [], stats = { avg: 0, count: 0 } } = json;
+
+  countEl.textContent = stats.count ? `${String(stats.avg).replace(".", ",")}/5 · ${stats.count} avis` : "";
+  wrap.innerHTML = "";
+  emptyNote.hidden = reviews.length > 0;
+
+  reviews.forEach((r) => {
+    const el = document.createElement("div");
+    el.className = "rev-row";
+    const left = document.createElement("div");
+    left.className = "rev-row__main";
+    const top = document.createElement("div");
+    top.className = "rev-row__top";
+    const name = document.createElement("b");
+    name.textContent = r.name;
+    const date = document.createElement("span");
+    date.className = "rev-row__date";
+    date.textContent = new Date(r.createdAt).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+    top.append(name, date);
+    const stars = document.createElement("div");
+    stars.className = "rev-row__stars";
+    stars.innerHTML = starsRow(r.rating);
+    left.append(top, stars);
+    if (r.comment) {
+      const txt = document.createElement("p");
+      txt.className = "rev-row__txt";
+      txt.textContent = r.comment;
+      left.appendChild(txt);
+    }
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn btn--text rev-row__del";
+    del.textContent = "Supprimer";
+    del.addEventListener("click", async () => {
+      if (!confirm(`Supprimer l'avis de ${r.name} ?`)) return;
+      const { json: j } = await api("/api/admin/review/delete", "POST", { id: r.id });
+      if (j && j.ok) { await loadReviews(); toast("Avis supprimé"); }
+      else toast("Échec de la suppression");
+    });
+    el.append(left, del);
+    wrap.appendChild(el);
+  });
+}
+
+/* ---------- QR code vers la page d'avis ---------- */
+function initQr() {
+  const url = `${window.location.origin}/avis`;
+  $("#avis-url").textContent = url;
+  $("#qr-img").src = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=2&data=${encodeURIComponent(url)}`;
+  $("#print-qr").addEventListener("click", () => {
+    const w = window.open("", "_blank", "width=520,height=680");
+    if (!w) { toast("Autorise les pop-ups pour imprimer"); return; }
+    w.document.write(
+      `<!doctype html><meta charset="utf-8"><title>QR — Avis Johan</title>` +
+      `<style>body{margin:0;font-family:Georgia,serif;text-align:center;padding:32px;color:#111}` +
+      `h1{font-size:20px;margin:0 0 4px}p{color:#555;font-size:13px;margin:4px 0 24px}` +
+      `img{width:300px;height:300px;border:8px solid #111;border-radius:12px}</style>` +
+      `<h1>JOHAN · Barbier</h1><p>Ton avis compte — scanne et note ta coupe.</p>` +
+      `<img src="${$("#qr-img").src}" alt="QR avis" onload="window.print()">`
+    );
+    w.document.close();
+  });
+}
+
+
 /* ---------- évènements ---------- */
 $("#login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const err = $("#login-error"); err.textContent = "";
   const { status, json } = await api("/api/admin/login", "POST", { password: $("#password").value.trim() });
   if (json && json.ok) { $("#password").value = ""; load(); }
-  else if (status === 403) err.textContent = "Espace admin non configuré (ADMIN_PASSWORD).";
+  else if (status === 401) err.textContent = "Mot de passe incorrect.";
+  else if (status === 403) err.textContent = "Espace admin non configuré : ajoute ADMIN_PASSWORD dans les variables d'environnement (puis Redeploy).";
+  else if (status === 0 || status === 404 || status >= 500) err.textContent = "Serveur API injoignable (erreur " + status + ") : le déploiement Vercel des fonctions /api pose problème.";
   else err.textContent = "Mot de passe incorrect.";
 });
 $("#logout").addEventListener("click", async () => { await api("/api/admin/logout", "POST", {}); show("login"); });
@@ -338,6 +416,13 @@ $("#deposit-required").addEventListener("change", () => {
 $("#add-closed").addEventListener("click", addClosed);
 $("#add-block").addEventListener("click", addBlock);
 $("#block-date").addEventListener("change", updateBlockTimes);
+initQr();
+
+// Avertissement précoce : si l'API ne répond pas au chargement de la page,
+// le problème vient du déploiement (fonctions /api), pas du mot de passe.
+fetch("/api/config", { cache: "no-store" })
+  .then((r) => { if (!r.ok) $("#login-error").textContent = "Serveur API injoignable (erreur " + r.status + ") — le mot de passe n'est pas en cause."; })
+  .catch(() => { $("#login-error").textContent = "Serveur API injoignable — le mot de passe n'est pas en cause."; });
 
 load();
 setInterval(() => {

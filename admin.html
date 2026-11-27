@@ -111,6 +111,26 @@
         <h2 class="acard__title">Rendez-vous <span class="acard__count" id="count"></span></h2>
         <div class="bookings" id="bookings"></div>
       </section>
+
+      <!-- Avis clients + QR du salon -->
+      <section class="acard acard--wide">
+        <h2 class="acard__title">Avis clients <span class="acard__count" id="reviews-count"></span></h2>
+
+        <div class="qrbox" id="qrbox">
+          <img id="qr-img" alt="QR code vers la page d'avis du salon" width="150" height="150" />
+          <div class="qrbox__right">
+            <p class="acard__hint">Affiche ce QR code dans le salon : le client le scanne et laisse son avis en 30 secondes.</p>
+            <p class="qrbox__url" id="avis-url"></p>
+            <div class="qrbox__actions">
+              <button class="btn btn--ghost" id="print-qr" type="button">Imprimer le QR</button>
+              <a class="btn btn--text" id="open-avis" href="/avis" target="_blank" rel="noopener">Ouvrir la page avis</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="reviews" id="reviews"></div>
+        <p class="acard__note" id="reviews-empty-note" hidden>Aucun avis pour le moment — ils s'afficheront ici dès que le QR sera scanné.</p>
+      </section>
     </div>
   </main>
 

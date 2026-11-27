@@ -133,6 +133,24 @@ Si tu veux aussi l'e-mail : crée un compte [Brevo](https://www.brevo.com) (300 
 
 ---
 
+## ⭐ Avis clients (QR code du salon)
+
+Le client scanne un QR code affiché dans le salon → il arrive sur la page **`/avis`** → il note (1 à 5 étoiles), laisse son prénom et un commentaire facultatif. Les avis s'affichent :
+
+- en **haut du site** (badge moyenne dans le hero) ;
+- dans la **section « Avis clients »** de la page d'accueil.
+
+Côté barbier, dans le panel admin (`/admin`) :
+
+- la carte **« Avis clients »** liste tous les avis (moyenne, nombre) avec un bouton **Supprimer** pour la modération ;
+- le **QR code** pointant vers `/avis` est affiché avec un bouton **Imprimer** — imprime-le et colle-le dans le salon (miroir, caisse…). Il s'adapte automatiquement à l'URL du site (local ou production).
+
+Mise en place : exécute le bloc `reviews` de [`supabase-setup.sql`](supabase-setup.sql) dans Supabase → SQL Editor (une seule fois). Sans Supabase (local), les avis sont stockés dans `data/reviews.json`.
+
+Un seul avis par IP (stockée sous forme de hash salé, jamais en clair) : impossible de noter deux fois depuis le même réseau. La page /avis n'est volontairement pas reliée depuis le site public — les avis se déposent uniquement en salon, via le QR code.
+
+---
+
 ## 🗄️ Base de données (Supabase)
 
 Les réservations et les réglages sont enregistrés dans **Supabase** (base PostgreSQL), donc **rien n'est perdu** quand l'hébergeur redémarre (Render efface son disque, pas Supabase).
@@ -184,6 +202,29 @@ Tu peux exiger un **acompte en ligne** (par défaut la moitié du prix) au momen
 
 ## 🌐 Mettre le site en ligne (pour que les clients y accèdent)
 
+### ▲ Sur Vercel (recommandé, gratuit)
+
+Le site est prêt pour Vercel : les pages/vidéos sont servies en statique, et toute l'API (`/api/...`) tourne en fonction serverless via `api/[...path].js` (qui importe `johan-server.js`). Le démarrage local (`npm start`) reste inchangé.
+
+1. **Envoie le projet sur GitHub** (les fichiers `.env` et `data/` sont déjà exclus par `.gitignore` — ils ne partent jamais en ligne). Depuis le dossier :
+   ```bash
+   git init && git add . && git commit -m "Site Johan"
+   git remote add origin https://github.com/ton-compte/johan-barber.git
+   git push -u origin main
+   ```
+2. Sur **vercel.com** → *Add New… → Project* → importe le dépôt. Framework détecté : *Other* — **aucune commande de build à régler**, Vercel fait tout seul.
+3. **Variables d'environnement** (*Settings → Environment Variables*) — reprends les valeurs de ton `.env` :
+   - `SUPABASE_URL` + `SUPABASE_KEY` → **obligatoires sur Vercel** (le disque y est en lecture seule : sans Supabase, les réservations ne seraient pas conservées)
+   - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_BOT_USERNAME`
+   - `ADMIN_PASSWORD` (le tien)
+   - `PUBLIC_URL` = `https://ton-projet.vercel.app` (active le webhook Telegram)
+   - au choix : `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_ENV`, `BREVO_API_KEY`, `CLIENT_FROM`, `TELEGRAM_WEBHOOK_SECRET`
+4. **Deploy**. C'est en ligne sur `https://ton-projet.vercel.app` (l'admin reste sur `/admin`).
+
+> ⚠️ Pense à refaire l'étape 3 à chaque nouvelle variable ajoutée ensuite, et à re-déployer pour qu'elle soit prise en compte.
+
+### Autres options
+
 Le site a besoin d'un serveur Node qui tourne en permanence. Options gratuites/simples :
 
 - **Render.com** ou **Railway.app** : crée un service Node, connecte le dépôt GitHub, commande de démarrage `npm start`, et ajoute les variables d'environnement dans leurs réglages (pas le fichier `.env` là-bas) : `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_BOT_USERNAME`, `PUBLIC_URL` (l'URL Render https://…onrender.com), `ADMIN_PASSWORD`, `SUPABASE_URL`, `SUPABASE_KEY`, et (optionnel) `EMAIL_API_KEY` + `EMAIL_TO`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_ENV=live`, `BREVO_API_KEY` + `CLIENT_FROM`.
@@ -209,7 +250,9 @@ Mets ensuite l'adresse obtenue dans ta bio Instagram.
 index.html      → la page
 styles.css      → le design
 script.js       → la réservation côté client  (← pseudo Insta à modifier ici)
-server.js       → le serveur (site + API + Telegram + acompte PayPal)
+johan-server.js       → le serveur (site + API + Telegram + acompte PayPal)
+api/[...path].js → fonction serverless Vercel (API en prod Vercel)
+vercel.json     → config Vercel (rewrite /admin, cache des médias)
 telegram-setup.js → aide pour trouver ton chat id Telegram
 package.json    → commandes (npm start, npm run chat-id)
 .env.example    → modèle de config (Telegram, Supabase, PayPal…) à copier en .env

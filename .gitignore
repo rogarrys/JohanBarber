@@ -23,3 +23,6 @@ IMG_0106.jpg
 # Système
 .DS_Store
 Thumbs.db
+
+# Anciennes vidéos sources (remplacées par assets/v2/, non utilisées par le site)
+assets/reel/

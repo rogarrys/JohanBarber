@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.js",
+    "start": "node johan-server.js",
     "chat-id": "node telegram-setup.js"
   },
   "engines": {

@@ -2,23 +2,66 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>JOHAN — Barbier · Coupe & Barbe sur rendez-vous</title>
-  <meta name="description" content="Coupe et barbe sur rendez-vous chez Johan. Fades, dégradés et contours nets. Choisis ton créneau en ligne, de 11h à 21h. 9 allée François Vayva." />
-  <meta name="theme-color" content="#efeeec" />
+  <meta name="description" content="Coupe et barbe sur rendez-vous chez Johan. Fades, dégradés et contours nets. Choisis ton créneau en ligne. 9 allée François Vayva." />
+  <meta name="theme-color" content="#0c0b09" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="format-detection" content="telephone=no" />
 
   <meta property="og:title" content="JOHAN — Barbier" />
   <meta property="og:description" content="Coupe 15€ · Coupe + Barbe 20€. Réserve ton créneau en ligne." />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="assets/cut-1.jpg" />
+  <meta property="og:locale" content="fr_FR" />
+  <!-- ⚠️ Remplacer par l'URL COMPLÈTE une fois le domaine connu (ex. https://johan.fr/assets/v2/hero.jpg) :
+       WhatsApp / Instagram / Facebook n'affichent pas d'aperçu avec un chemin relatif. -->
+  <meta property="og:image" content="assets/v2/hero.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230c0b09'/%3E%3Ctext x='16' y='22' font-family='Georgia,serif' font-size='17' font-weight='700' fill='%23efe9dd' text-anchor='middle'%3EJ%3C/text%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="assets/v2/icon-180.png" />
+  <link rel="manifest" href="manifest.json" />
+  <meta name="apple-mobile-web-app-title" content="Johan" />
+
+  <!-- Détection navigateur intégré (Instagram, TikTok, Facebook, Snapchat…) AVANT le rendu :
+       on allège les effets coûteux et on adapte l'ajout au calendrier. -->
+  <script>
+    (function () {
+      var ua = navigator.userAgent || "", d = document.documentElement;
+      var inapp = /Instagram|FBAN|FBAV|FB_IAB|FBIOS|Messenger|TikTok|musical_ly|Bytedance|Snapchat|LinkedInApp|Pinterest|Twitter|Line\/|GSA\/|; wv\)/i.test(ua)
+        || /[?&]inapp=1/.test(location.search);
+      d.className += " js" + (inapp ? " inapp" : "") + (/iPhone|iPad|iPod/.test(ua) ? " ios" : "");
+    })();
+  </script>
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700;12..96,800&family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=Instrument+Serif:ital@1&family=Geist:wght@400;500;600&display=swap" rel="stylesheet" />
 
+  <link rel="preload" as="image" href="assets/v2/hero-full.jpg" />
   <link rel="stylesheet" href="styles.css" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BarberShop",
+    "name": "Johan — Barbier",
+    "description": "Coupe et barbe sur rendez-vous. Fades, dégradés et contours au rasoir.",
+    "address": { "@type": "PostalAddress", "streetAddress": "9 allée François Vayva", "addressCountry": "FR" },
+    "priceRange": "15€ – 20€",
+    "sameAs": ["https://instagram.com/johanduviv"],
+    "makesOffer": [
+      { "@type": "Offer", "name": "Coupe", "price": "15", "priceCurrency": "EUR" },
+      { "@type": "Offer", "name": "Coupe + Barbe", "price": "20", "priceCurrency": "EUR" }
+    ]
+  }
+  </script>
 </head>
-<body class="no-payments">
+<body class="no-payments page-home">
+
+  <div class="progress" aria-hidden="true"><span id="progress"></span></div>
+  <div class="grain" aria-hidden="true"></div>
+
   <!-- ============ NAV ============ -->
   <header class="nav" id="nav">
     <div class="nav__inner">
@@ -30,6 +73,7 @@
       </a>
 
       <nav class="nav__links" aria-label="Navigation principale">
+        <a href="#avis">Avis</a>
         <a href="#services">Prestations</a>
         <a href="#showcase">Réalisations</a>
         <a href="#contact">Contact</a>
@@ -37,29 +81,36 @@
 
       <a href="#reserver" class="btn btn--primary nav__cta">Réserver</a>
 
-      <button class="nav__burger" id="burger" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="mobile-menu">
+      <button class="nav__burger" id="burger" type="button" aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="mobile-menu">
         <span></span><span></span>
       </button>
     </div>
   </header>
 
+  <!-- Menu mobile plein écran -->
   <div class="mobile-menu" id="mobile-menu" aria-hidden="true">
+    <div class="mobile-menu__bg" aria-hidden="true"></div>
     <nav class="mobile-menu__links" aria-label="Navigation mobile">
-      <a href="#services" data-i="0">Prestations</a>
-      <a href="#showcase" data-i="1">Réalisations</a>
-      <a href="#reserver" data-i="2">Réserver</a>
-      <a href="#contact" data-i="3">Contact</a>
+      <a href="#avis" data-i="0"><em>Avis</em></a>
+      <a href="#services" data-i="1"><em>Prestations</em></a>
+      <a href="#showcase" data-i="2"><em>Réalisations</em></a>
+      <a href="#contact" data-i="3"><em>Contact</em></a>
     </nav>
-    <a href="#" class="mobile-menu__ig" id="mobile-ig" target="_blank" rel="noopener" data-i="4">Instagram</a>
+    <a href="#reserver" class="btn btn--primary btn--lg mobile-menu__cta" data-i="4">Réserver un créneau</a>
+    <div class="mobile-menu__foot" data-i="5">
+      <a href="#" id="mobile-ig" target="_blank" rel="noopener">Instagram</a>
+      <span>9 allée François Vayva · sur rendez-vous</span>
+    </div>
   </div>
 
   <main id="top">
-    <!-- ============ BANDEAU "Mes rendez-vous" (si RDV à venir côté client) ============ -->
+
+    <!-- ============ BANDEAU « Mes rendez-vous » ============ -->
     <section class="my-bookings-bar" id="my-bookings-bar" hidden>
       <div class="container">
         <div class="myb__head">
-          <h2 class="myb__title">📅 Tes prochains rendez-vous</h2>
-          <button class="btn btn--text myb__close" id="myb-collapse" type="button" aria-label="Masquer">Masquer</button>
+          <h2 class="myb__title">Tes prochains rendez-vous</h2>
+          <button class="btn btn--text myb__close" id="myb-collapse" type="button">Masquer</button>
         </div>
         <div class="myb__list" id="myb-list"></div>
       </div>
@@ -67,97 +118,120 @@
 
     <!-- ============ HERO ============ -->
     <section class="hero">
-      <div class="container hero__inner">
-        <p class="hero__label reveal">Barbier · sur rendez-vous</p>
-        <h1 class="hero__title reveal" data-d="1">Ta coupe,<br /><em>ton créneau.</em></h1>
-        <p class="hero__sub reveal" data-d="2">
-          Coupe et barbe, du fade au dégradé. Tu choisis ton horaire en ligne, je m'occupe du reste.
-        </p>
-        <div class="hero__cta reveal" data-d="3">
-          <a href="#reserver" class="btn btn--primary btn--lg">
-            Réserver un créneau
-            <svg class="btn__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></svg>
-          </a>
-          <a href="#showcase" class="btn btn--ghost btn--lg">Voir mes coupes</a>
+      <!-- Diaporama vidéo (script.js · initHeroSlides) : les vidéos verticales s'enchaînent en fondu.
+           Téléphone : plein écran derrière le texte. Ordinateur : grande colonne verticale à droite.
+           --y = décalage vertical (téléphone) pour centrer la coupe de chaque vidéo.
+           ⚠️ Pas de versions « paysage » : celles d'origine sont des vidéos verticales étirées. -->
+      <div class="hero__bg" aria-hidden="true">
+        <video class="hero__slide is-active" src="assets/v2/hero-full.mp4" poster="assets/v2/hero-full.jpg"
+               style="--y:-11%" muted loop playsinline autoplay preload="auto" disablepictureinpicture></video>
+        <video class="hero__slide" data-src="assets/v2/hero-2.mp4" poster="assets/v2/hero-2.jpg"
+               style="--y:-6%" muted loop playsinline preload="none" disablepictureinpicture></video>
+        <video class="hero__slide" data-src="assets/v2/hero-3.mp4" poster="assets/v2/hero-3.jpg"
+               style="--y:-12%" muted loop playsinline preload="none" disablepictureinpicture></video>
+        <video class="hero__slide" data-src="assets/v2/hero-4.mp4" poster="assets/v2/hero-4.jpg"
+               style="--y:2%" muted loop playsinline preload="none" disablepictureinpicture></video>
+        <video class="hero__slide" data-src="assets/v2/hero-5.mp4" poster="assets/v2/hero-5.jpg"
+               style="--y:-12%" muted loop playsinline preload="none" disablepictureinpicture></video>
+        <div class="hero__veil"></div>
+      </div>
+
+      <div class="container hero__grid">
+        <div class="hero__text">
+          <div class="hero__rating" id="hero-rating" hidden aria-label="Note moyenne des clients"></div>
+          <h1 class="hero__title">
+            <span class="hero__line">Ta coupe,</span>
+            <span class="hero__line"><em>ton&nbsp;créneau.</em></span>
+          </h1>
+          <p class="hero__sub">Fades, dégradés et contours au rasoir. Tu choisis ton horaire en ligne, je m'occupe du reste.</p>
         </div>
-        <dl class="hero__facts reveal" data-d="3">
-          <div><dt>Coupe</dt><dd>15€</dd></div>
-          <div><dt>Coupe + Barbe</dt><dd>20€</dd></div>
-          <div><dt>Horaires</dt><dd id="fact-hours">11h – 21h</dd></div>
-        </dl>
+
+        <div class="hero__bottom">
+          <div class="hero__dots" id="hero-dots" aria-hidden="true"></div>
+          <p class="hero__next" id="hero-next" hidden></p>
+          <a href="#reserver" class="btn btn--primary btn--lg btn--block hero__cta">
+            Réserver un créneau
+            <span class="btn__ic" aria-hidden="true">
+              <svg class="btn__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></svg>
+            </span>
+          </a>
+          <p class="hero__prices"><span>Coupe <b>15€</b></span><span>Coupe + Barbe <b>20€</b></span></p>
+        </div>
       </div>
     </section>
 
-    <!-- ============ RÉALISATIONS (cartes qui se rangent en grille au scroll) ============ -->
-    <section class="showcase" id="showcase">
+    <!-- ============ MARQUEE ============ -->
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee__track">
+        <span>Fades</span><i>·</i><span>Dégradés</span><i>·</i><span>Contours au rasoir</span><i>·</i><span>Serviette chaude</span><i>·</i><span>Sur rendez-vous</span><i>·</i>
+        <span>Fades</span><i>·</i><span>Dégradés</span><i>·</i><span>Contours au rasoir</span><i>·</i><span>Serviette chaude</span><i>·</i><span>Sur rendez-vous</span><i>·</i>
+      </div>
+    </div>
+
+    <!-- ============ AVIS CLIENTS ============ -->
+    <section class="section section--tight" id="avis">
       <div class="container">
-        <div class="showcase__head reveal">
-          <h2 class="section__title">Mes dernières coupes.</h2>
-          <p class="section__lead">Prises en cabine, sans retouche.</p>
+        <div class="section__head">
+          <p class="section__eyebrow reveal">Avis clients</p>
+          <h2 class="section__title reveal" data-d="1">Ils sont sortis <em>du&nbsp;fauteuil.</em></h2>
         </div>
 
-        <div class="showcase__grid" id="showcase-grid" aria-label="Aperçu des dernières coupes de Johan">
-          <figure class="showcase__card" data-i="0">
-            <video src="assets/barber.mp4" poster="assets/barber-poster.jpg" muted loop playsinline preload="metadata"></video>
-          </figure>
-          <figure class="showcase__card" data-i="1">
-            <img src="assets/cut-1.jpg" alt="Dégradé bas net réalisé par Johan" loading="lazy" />
-          </figure>
-          <figure class="showcase__card" data-i="2">
-            <img src="assets/cut-2.jpg" alt="Coupe cheveux bouclés, fond fondu" loading="lazy" />
-          </figure>
-          <figure class="showcase__card" data-i="3">
-            <img src="assets/cut-3.jpg" alt="Coupe et barbe, finitions nettes" loading="lazy" />
-          </figure>
+        <div class="reviews__summary reveal" id="reviews-summary" hidden>
+          <div class="reviews__score"><span id="reviews-avg">–</span><small>/5</small></div>
+          <div class="reviews__sright">
+            <div class="stars" id="reviews-stars" aria-hidden="true"></div>
+            <span class="reviews__count" id="reviews-count"></span>
+          </div>
         </div>
+
+        <p class="reviews__empty" id="reviews-empty" hidden>
+          Pas encore d'avis — ils sont déposés depuis le salon, via le QR code à l'accueil.
+        </p>
       </div>
+
+      <div class="rail reviews__rail" id="reviews-grid" aria-live="polite" aria-label="Avis clients — faire défiler horizontalement"></div>
     </section>
 
     <!-- ============ SERVICES ============ -->
-    <section class="section" id="services">
+    <section class="section section--tight" id="services">
       <div class="container">
-        <div class="section__head reveal">
-          <h2 class="section__title">Les prestations</h2>
-          <p class="section__lead">Deux formules, le tarif est affiché, le travail est net.</p>
+        <div class="section__head">
+          <p class="section__eyebrow reveal">Prestations</p>
+          <h2 class="section__title reveal" data-d="1">Deux formules. <em>Zéro&nbsp;surprise.</em></h2>
+          <p class="section__lead reveal" data-d="2">Un seul poste, un seul client à la fois&nbsp;: le tien. Le tarif est affiché, le travail est net.</p>
         </div>
 
         <div class="services">
           <article class="price-card reveal">
             <div class="price-card__top">
               <h3 class="price-card__name">Coupe</h3>
-              <div class="price-card__price">15€</div>
+              <div class="price-card__price"><b>15</b>€</div>
             </div>
-            <p class="price-card__desc">
-              Shampoing, coupe aux ciseaux et à la tondeuse, finitions au rasoir et contours nets.
-            </p>
             <ul class="price-card__list">
-              <li>Lavage + coiffage</li>
+              <li>Shampoing, lavage + coiffage</li>
               <li>Dégradé ou fade au choix</li>
-              <li>Contours au rasoir</li>
+              <li>Finitions et contours au rasoir</li>
             </ul>
             <div class="price-card__foot">
-              <span class="price-card__time">environ 45 min</span>
-              <button class="btn btn--primary book-trigger" data-service="coupe">Réserver</button>
+              <span class="price-card__time">≈ 45 min</span>
+              <button class="btn btn--primary book-trigger" type="button" data-service="coupe">Réserver</button>
             </div>
           </article>
 
-          <article class="price-card reveal" data-d="1">
+          <article class="price-card price-card--hot reveal" data-d="1">
             <span class="price-card__tag">Le plus pris</span>
             <div class="price-card__top">
               <h3 class="price-card__name">Coupe + Barbe</h3>
-              <div class="price-card__price">20€</div>
+              <div class="price-card__price"><b>20</b>€</div>
             </div>
-            <p class="price-card__desc">
-              La coupe complète, plus la taille et le dessin de barbe, serviette chaude et soin.
-            </p>
             <ul class="price-card__list">
               <li>Tout le pack Coupe</li>
               <li>Taille + dessin de barbe</li>
               <li>Serviette chaude + soin</li>
             </ul>
             <div class="price-card__foot">
-              <span class="price-card__time">environ 45 min</span>
-              <button class="btn btn--primary book-trigger" data-service="coupe-barbe">Réserver</button>
+              <span class="price-card__time">≈ 45 min</span>
+              <button class="btn btn--primary book-trigger" type="button" data-service="coupe-barbe">Réserver</button>
             </div>
           </article>
         </div>
@@ -165,54 +239,61 @@
     </section>
 
     <!-- ============ RESERVATION ============ -->
-    <section class="section" id="reserver">
+    <section class="section section--tight" id="reserver">
       <div class="container">
-        <div class="section__head reveal">
-          <h2 class="section__title">Choisis ton créneau.</h2>
-          <p class="section__lead">Prestation, jour et heure. Je confirme par Instagram.</p>
+        <div class="section__head">
+          <p class="section__eyebrow reveal">Réservation</p>
+          <h2 class="section__title reveal" data-d="1">Choisis <em>ton&nbsp;créneau.</em></h2>
+          <p class="section__lead reveal" data-d="2">Prestation, jour, heure, prénom. Moins d'une minute — Johan reçoit ta demande direct.</p>
         </div>
 
-        <div class="booking reveal" data-d="1">
+        <div class="booking">
           <div class="booking__inner" id="booking-form">
-            <div class="step">
+            <button type="button" class="quick-slot" id="quick-slot" hidden>
+              <span class="quick-slot__k">Le plus tôt possible</span>
+              <span class="quick-slot__v" id="quick-slot-label"></span>
+              <span class="quick-slot__go" aria-hidden="true">Choisir</span>
+            </button>
+
+            <div class="step" id="step-1">
               <div class="step__label"><span class="step__n">1</span> Prestation</div>
               <div class="chips" id="service-options" role="radiogroup" aria-label="Choix de la prestation"></div>
             </div>
 
-            <div class="step">
+            <div class="step" id="step-2">
               <div class="step__label"><span class="step__n">2</span> Jour</div>
               <div class="date-strip" id="date-strip" role="radiogroup" aria-label="Choix du jour"></div>
             </div>
 
-            <div class="step">
-              <div class="step__label"><span class="step__n">3</span> Heure <span class="step__hint">selon tes plages</span></div>
+            <div class="step" id="step-3">
+              <div class="step__label"><span class="step__n">3</span> Heure</div>
               <div class="slot-grid" id="slot-grid" role="radiogroup" aria-label="Choix de l'heure"></div>
             </div>
 
-            <div class="step">
+            <div class="step" id="step-4">
               <div class="step__label"><span class="step__n">4</span> Tes coordonnées</div>
               <div class="fields">
                 <div class="field">
                   <label for="cust-name">Prénom</label>
-                  <input type="text" id="cust-name" name="name" autocomplete="given-name" placeholder="Ex. Karim" />
+                  <input type="text" id="cust-name" name="name" autocomplete="given-name" autocapitalize="words" enterkeyhint="next" placeholder="Ex. Karim" />
                 </div>
                 <div class="field">
                   <label for="cust-phone">Téléphone</label>
-                  <input type="tel" id="cust-phone" name="phone" autocomplete="tel" placeholder="Ex. 06 12 34 56 78" />
+                  <input type="tel" id="cust-phone" name="phone" autocomplete="tel" inputmode="tel" enterkeyhint="done" placeholder="Ex. 06 12 34 56 78" />
                 </div>
               </div>
             </div>
 
             <div class="booking__foot">
               <p class="booking__summary" id="booking-summary" aria-live="polite">Sélectionne une prestation pour commencer.</p>
-              <button class="btn btn--primary btn--lg booking__submit" id="booking-submit" disabled>Confirmer le rendez-vous</button>
+              <button class="btn btn--primary btn--lg btn--block booking__submit" id="booking-submit" type="button" disabled>Confirmer le rendez-vous</button>
               <p class="booking__error" id="booking-error" role="alert"></p>
             </div>
           </div>
 
           <div class="booking__pay" id="booking-pay" hidden>
             <div class="pay__head">
-              <h3 class="pay__title">Plus qu'une étape : l'acompte.</h3>
+              <h3 class="pay__title">Plus qu'une étape&nbsp;: l'acompte.</h3>
               <p class="pay__recap" id="pay-recap"></p>
             </div>
             <div class="pay__amount" id="pay-amount"></div>
@@ -221,42 +302,99 @@
             <button type="button" class="btn btn--text" id="pay-back">← Modifier ma réservation</button>
             <p class="pay__note">Paiement sécurisé via PayPal. Le solde est réglé sur place le jour J.</p>
           </div>
-
-          <!-- L'écran de succès est désormais un modal (#booking-modal) à la fin du <body>. -->
         </div>
       </div>
     </section>
 
-    <!-- ============ CONTACT ============ -->
-    <section class="section" id="contact">
+    <!-- ============ RÉALISATIONS ============ -->
+    <section class="section section--tight showcase" id="showcase" aria-label="Réalisations">
       <div class="container">
-        <div class="section__head reveal">
-          <h2 class="section__title">Passe au salon.</h2>
-          <p class="section__lead">Une question, un imprévu ? Écris-moi directement.</p>
+        <div class="section__head">
+          <p class="section__eyebrow reveal">Réalisations</p>
+          <h2 class="section__title reveal" data-d="1">Le travail, <em>en&nbsp;direct.</em></h2>
+          <p class="section__lead reveal" data-d="2">Filmé au salon, juste après la coupe. Fais glisser.</p>
+        </div>
+      </div>
+
+      <div class="rail stories" id="showcase-grid" aria-label="Vidéos de coupes — faire défiler horizontalement">
+        <figure class="story">
+          <video src="assets/v2/cut-a.mp4" poster="assets/v2/cut-a.jpg" muted loop playsinline preload="metadata" autoplay disablepictureinpicture></video>
+          <figcaption><span>01</span>Dégradé, frange texturée</figcaption>
+        </figure>
+        <figure class="story">
+          <video src="assets/v2/cut-b.mp4" poster="assets/v2/cut-b.jpg" muted loop playsinline preload="metadata" autoplay disablepictureinpicture></video>
+          <figcaption><span>02</span>Mèches, fondu net</figcaption>
+        </figure>
+        <figure class="story">
+          <video src="assets/v2/cut-c.mp4" poster="assets/v2/cut-c.jpg" muted loop playsinline preload="metadata" autoplay disablepictureinpicture></video>
+          <figcaption><span>03</span>Ondulés, taper bas</figcaption>
+        </figure>
+        <figure class="story">
+          <video src="assets/v2/cut-d.mp4" poster="assets/v2/cut-d.jpg" muted loop playsinline preload="metadata" autoplay disablepictureinpicture></video>
+          <figcaption><span>04</span>Afro, contours rasoir</figcaption>
+        </figure>
+      </div>
+
+      <div class="rail shots" aria-label="Photos de coupes — faire défiler horizontalement">
+        <figure class="shot"><img src="assets/v2/cut-1.jpg" alt="Dégradé bas net réalisé par Johan" loading="lazy" decoding="async" width="720" height="900" /><figcaption>Dégradé bas, contours nets</figcaption></figure>
+        <figure class="shot"><img src="assets/v2/cut-2.jpg" alt="Coupe cheveux bouclés, fond fondu" loading="lazy" decoding="async" width="720" height="900" /><figcaption>Bouclés, fond fondu</figcaption></figure>
+        <figure class="shot"><img src="assets/v2/cut-3.jpg" alt="Coupe et barbe, finitions nettes" loading="lazy" decoding="async" width="720" height="900" /><figcaption>Coupe + barbe</figcaption></figure>
+        <figure class="shot"><img src="assets/v2/barber-poster.jpg" alt="Coupe courte texturée, dégradé" loading="lazy" decoding="async" width="720" height="900" /><figcaption>Texturé, dégradé</figcaption></figure>
+      </div>
+    </section>
+
+    <!-- ============ CONTACT ============ -->
+    <section class="section section--tight" id="contact">
+      <div class="container">
+        <div class="section__head">
+          <p class="section__eyebrow reveal">Contact</p>
+          <h2 class="section__title reveal" data-d="1">Passe <em>au&nbsp;salon.</em></h2>
         </div>
 
         <div class="contact-grid">
-          <article class="info-card reveal">
-            <h3 class="info-card__title">Adresse</h3>
-            <p class="info-card__text">9 allée François Vayva</p>
-            <a href="https://www.google.com/maps/search/?api=1&query=9%20all%C3%A9e%20Fran%C3%A7ois%20Vayva" class="info-card__link" target="_blank" rel="noopener">Voir l'itinéraire →</a>
-          </article>
-
-          <article class="info-card info-card--hours reveal" data-d="1">
-            <h3 class="info-card__title">Horaires</h3>
+          <article class="info-card info-card--hours">
+            <div class="info-card__row">
+              <h3 class="info-card__title">Horaires</h3>
+              <span class="open-badge" id="open-badge" hidden></span>
+            </div>
             <div class="hours-list" id="hours-list"></div>
             <span class="info-card__muted">Uniquement sur rendez-vous</span>
           </article>
 
-          <article class="info-card reveal" data-d="2">
+          <article class="info-card">
+            <h3 class="info-card__title">Adresse</h3>
+            <p class="info-card__text" id="contact-address">9 allée François Vayva</p>
+            <a href="https://www.google.com/maps/search/?api=1&query=9%20all%C3%A9e%20Fran%C3%A7ois%20Vayva" id="maps-link" class="btn btn--ghost btn--block" target="_blank" rel="noopener">
+              <svg class="btn__lead" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.1-7-11.5a7 7 0 0 1 14 0C19 14.9 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
+              Itinéraire
+            </a>
+          </article>
+
+          <article class="info-card">
             <h3 class="info-card__title">Instagram</h3>
             <p class="info-card__text" id="contact-ig-handle">@johan</p>
-            <a href="#" class="info-card__link" id="contact-ig" target="_blank" rel="noopener">M'écrire →</a>
+            <a href="#" class="btn btn--ghost btn--block" id="contact-ig" target="_blank" rel="noopener">
+              <svg class="btn__lead" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="0.6" fill="currentColor"/></svg>
+              M'écrire en DM
+            </a>
           </article>
         </div>
       </div>
     </section>
   </main>
+
+  <!-- ============ CTA FINAL ============ -->
+  <section class="finale">
+    <div class="container finale__inner">
+      <h2 class="finale__title reveal">Prochain au fauteuil&nbsp;: <em>toi.</em></h2>
+      <a href="#reserver" class="btn btn--primary btn--lg finale__cta reveal" data-d="1">
+        Prendre rendez-vous
+        <span class="btn__ic" aria-hidden="true">
+          <svg class="btn__arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></svg>
+        </span>
+      </a>
+    </div>
+  </section>
 
   <!-- ============ FOOTER ============ -->
   <footer class="footer">
@@ -264,23 +402,31 @@
       <div class="footer__brand">
         <span class="nav__name">JOHAN</span>
         <p>Barbier · Coupe &amp; barbe sur rendez-vous.</p>
+        <p class="footer__meta">9 allée François Vayva · <span id="footer-hours">sur rendez-vous</span></p>
       </div>
       <nav class="footer__links" aria-label="Liens de pied de page">
+        <a href="#avis">Avis</a>
         <a href="#services">Prestations</a>
-        <a href="#showcase">Réalisations</a>
         <a href="#reserver">Réserver</a>
+        <a href="#showcase">Réalisations</a>
         <a href="#contact">Contact</a>
       </nav>
-      <div class="footer__meta">
-        <span>9 allée François Vayva</span>
-        <span id="footer-hours">11h – 21h</span>
-      </div>
     </div>
     <div class="container footer__bottom">
       <span>© <span id="year"></span> Johan</span>
-      <a href="#reserver" class="footer__cta">Prendre rendez-vous</a>
     </div>
   </footer>
+
+  <!-- ============ BARRE « Réserver » (mobile, collée en bas) ============ -->
+  <div class="mbar" id="mbar" aria-hidden="true">
+    <div class="mbar__inner">
+      <div class="mbar__txt">
+        <b>Coupe dès 15€</b>
+        <span id="mbar-next">Réserve en ligne</span>
+      </div>
+      <a href="#reserver" class="btn btn--primary mbar__btn" tabindex="-1">Réserver</a>
+    </div>
+  </div>
 
   <!-- ============ MODAL confirmation RDV ============ -->
   <div class="bmodal" id="booking-modal" hidden>
@@ -294,13 +440,14 @@
       <p class="bmodal__recap" id="bm-recap"></p>
 
       <div class="bmodal__tg" id="bm-tg-wrap">
-        <p class="bmodal__tg-text">📱 Reçois ta confirmation sur Telegram :</p>
-        <a href="#" class="btn btn--primary" id="bm-tg" target="_blank" rel="noopener">Confirmer sur Telegram</a>
+        <p class="bmodal__tg-text">Reçois ta confirmation sur Telegram&nbsp;:</p>
+        <a href="#" class="btn btn--primary btn--block" id="bm-tg" target="_blank" rel="noopener">Confirmer sur Telegram</a>
       </div>
 
       <div class="bmodal__actions">
+        <a href="#" class="btn btn--ghost" id="bm-gcal" target="_blank" rel="noopener">Ajouter à Google Agenda</a>
+        <button class="btn btn--ghost bm-ics" type="button" id="bm-ics">Ajouter au calendrier (iPhone)</button>
         <button class="btn btn--ghost" type="button" id="bm-manage">Gérer mes réservations</button>
-        <button class="btn btn--ghost" type="button" id="bm-ics">Ajouter au calendrier</button>
         <button class="btn btn--text" type="button" data-close>Fermer</button>
       </div>
       <p class="bmodal__note" id="bm-note"></p>
@@ -315,14 +462,13 @@
       <h3 class="bmodal__title" id="mm-title">Gérer le rendez-vous</h3>
       <p class="bmodal__recap" id="mm-recap"></p>
       <div class="bmodal__actions bmodal__actions--col">
-        <button class="btn btn--primary" type="button" id="mm-modify">Modifier (reprendre un autre créneau)</button>
+        <button class="btn btn--primary" type="button" id="mm-modify">Changer de créneau</button>
         <button class="btn btn--ghost" type="button" id="mm-cancel">Annuler ce rendez-vous</button>
       </div>
 
-      <!-- Formulaire d'annulation (vérif par n° de tél) -->
       <form class="mm-cancel-form" id="mm-cancel-form" hidden>
         <label for="mm-phone">Confirme avec le n° de téléphone du RDV</label>
-        <input type="tel" id="mm-phone" autocomplete="off" placeholder="Ex. 06 12 34 56 78" />
+        <input type="tel" id="mm-phone" autocomplete="off" inputmode="tel" placeholder="Ex. 06 12 34 56 78" />
         <button class="btn btn--primary" type="submit">Annuler définitivement</button>
         <p class="mm-cancel-error" id="mm-cancel-error" role="alert"></p>
       </form>
